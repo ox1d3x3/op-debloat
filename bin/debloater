@@ -1,0 +1,864 @@
+#!/system/bin/sh
+# OP Debloater engine — ColorOS / OxygenOS 15-17
+# by Ox1d3x3 — https://github.com/ox1d3x3/op-debloat
+#
+# Removal chain per package (mode=uninstall):
+#   uninstall -k --user 0  ->  disable-user  ->  suspend
+# mode=disable skips the uninstall step.
+# Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
+# and APKs of non-system apps are backed up before they are uninstalled.
+
+VER="1.0.0"
+MODID="debloater_systemless_x1"
+BASE="/data/adb/op-debloat"
+UIDN=0
+TAB="$(printf '\t')"
+
+# ---------------------------------------------------------------- paths
+SELF="$0"
+case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
+SELFDIR="${SELF%/*}"
+MODDIR=""
+for d in "${SELFDIR%/bin}" "/data/adb/modules/$MODID" "$BASE"; do
+  if [ -f "$d/data/catalog.tsv" ]; then MODDIR="$d"; break; fi
+done
+DATA="$MODDIR/data"
+CATALOG="$DATA/catalog.tsv"
+PROFILES_CONF="$DATA/profiles.conf"
+PROTECTED="$DATA/protected.txt"
+
+STATE="$BASE/state.tsv"     # pkg  method  op  epoch
+OPS="$BASE/ops.tsv"         # op   action  ok  label
+CONF="$BASE/config"
+RUN="$BASE/run"
+APKDIR="$BASE/apk"
+LOGF="$BASE/logs/debloater.log"
+
+MACHINE=0
+N_OK=0; N_SKIP=0; N_FAIL=0
+OPID=""
+DYN_PROTECT=""
+UROOT=""; UDIR=""
+
+mkdir -p "$BASE" "$RUN" "$APKDIR" "${LOGF%/*}" 2>/dev/null
+
+# ---------------------------------------------------------------- helpers
+die() {
+  if [ "$MACHINE" = 1 ]; then printf 'E\t%s\n' "$*"; else echo "[!] $*" >&2; fi
+  exit 1
+}
+
+log() {
+  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >>"$LOGF" 2>/dev/null
+}
+
+log_rotate() {
+  [ -f "$LOGF" ] || return 0
+  sz=$(wc -c <"$LOGF" 2>/dev/null)
+  case "$sz" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$sz" -gt 524288 ]; then
+    tail -n 1500 "$LOGF" >"$LOGF.tmp" 2>/dev/null && mv -f "$LOGF.tmp" "$LOGF"
+  fi
+}
+
+ensure_root() {
+  [ "$(id -u 2>/dev/null)" = "0" ] || die "Run as root (su)."
+}
+
+# Package manager call. stdin from /dev/null (protects read loops) and stdout
+# piped through cat (avoids "Failed transaction" when writing to sdcard/pipes).
+pmc() { cmd package "$@" </dev/null 2>&1 | cat; }
+
+pkgs_list() {
+  cmd package list packages "$@" --user "$UIDN" </dev/null 2>/dev/null | cat \
+    | sed -n 's/^package://p' | tr -d '\r' | sort -u
+}
+
+valid_pkg() {
+  case "$1" in
+    ''|*[!A-Za-z0-9._]*|.*|*.|*..*) return 1 ;;
+    *.*) return 0 ;;
+  esac
+  return 1
+}
+
+re_esc() { printf '%s' "$1" | sed 's/\./\\./g'; }
+
+conf_get() {
+  v=""
+  [ -f "$CONF" ] && v="$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1)"
+  [ -z "$v" ] && v="$2"
+  printf '%s' "$v"
+}
+
+conf_set() {
+  touch "$CONF"
+  grep -v "^$1=" "$CONF" >"$CONF.tmp" 2>/dev/null
+  printf '%s=%s\n' "$1" "$2" >>"$CONF.tmp"
+  mv -f "$CONF.tmp" "$CONF"
+}
+
+MODE="$(conf_get mode uninstall)"
+
+# ---------------------------------------------------------------- user dir
+fix_media() {
+  case "$UROOT" in
+    /data/media/*) chown -R 1023:1023 "$1" 2>/dev/null; chmod -R ug+rwX "$1" 2>/dev/null ;;
+  esac
+}
+
+udir_init() {
+  [ -n "$UDIR" ] && return 0
+  for c in /sdcard /storage/emulated/0 /data/media/0; do
+    if mkdir -p "$c/debloater" 2>/dev/null && touch "$c/debloater/.probe" 2>/dev/null; then
+      rm -f "$c/debloater/.probe"
+      UROOT="$c"; break
+    fi
+  done
+  [ -z "$UROOT" ] && UROOT="/data/media/0"
+  UDIR="$UROOT/debloater"
+  mkdir -p "$UDIR/profiles" "$UDIR/exports" "$UDIR/import" 2>/dev/null
+  fix_media "$UDIR"
+}
+
+# ---------------------------------------------------------------- package cache
+cache() {
+  mkdir -p "$RUN"
+  pkgs_list -u >"$RUN/all"
+  [ -s "$RUN/all" ] || die "Package service not responding (cmd package)."
+  pkgs_list -s -u >"$RUN/sys"
+  pkgs_list -d >"$RUN/dis"
+  pkgs_list >"$RUN/inst"
+}
+
+inset() { grep -Fxq "$1" "$RUN/$2" 2>/dev/null; }
+
+dyn_protect() {
+  home="$(pmc resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1 | cut -d/ -f1)"
+  ime="$(settings get secure default_input_method </dev/null 2>/dev/null | cat | cut -d/ -f1)"
+  DYN_PROTECT=""
+  for p in $home $ime; do valid_pkg "$p" && DYN_PROTECT="$DYN_PROTECT $p"; done
+}
+
+is_protected() {
+  case " $DYN_PROTECT " in *" $1 "*) return 0 ;; esac
+  [ -f "$PROTECTED" ] || return 1
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) continue ;; esac
+    # each line is a shell glob (exact, prefix*, *contains*)
+    case "$1" in $line) return 0 ;; esac
+  done <"$PROTECTED"
+  return 1
+}
+
+# ---------------------------------------------------------------- state
+state_method() {
+  [ -f "$STATE" ] || return 0
+  grep "^$(re_esc "$1")$TAB" "$STATE" 2>/dev/null | head -n 1 | cut -f2
+}
+
+state_del() {
+  [ -f "$STATE" ] || return 0
+  grep -v "^$(re_esc "$1")$TAB" "$STATE" >"$STATE.tmp" 2>/dev/null
+  mv -f "$STATE.tmp" "$STATE"
+}
+
+state_add() {
+  state_del "$1"
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${OPID:-0}" "$(date +%s)" >>"$STATE"
+}
+
+state_pkgs() { [ -f "$STATE" ] && cut -f1 "$STATE" | sort -u; }
+
+ops_log() {
+  printf '%s\t%s\t%s\t%s\n' "$OPID" "$1" "$N_OK" "$2" >>"$OPS"
+  if [ "$(wc -l <"$OPS")" -gt 200 ]; then
+    tail -n 150 "$OPS" >"$OPS.tmp" && mv -f "$OPS.tmp" "$OPS"
+  fi
+}
+
+# ---------------------------------------------------------------- output
+res() {
+  r="$1"; p="$2"; m="$3"; msg="$(printf '%s' "$4" | tr '\t\n\r' '   ')"
+  case "$r" in ok) N_OK=$((N_OK + 1)) ;; skip) N_SKIP=$((N_SKIP + 1)) ;; *) N_FAIL=$((N_FAIL + 1)) ;; esac
+  if [ "$MACHINE" = 1 ]; then
+    printf 'R\t%s\t%s\t%s\t%s\n' "$p" "$r" "$m" "$msg"
+  else
+    case "$r" in ok) tag="[ OK ]" ;; skip) tag="[SKIP]" ;; *) tag="[FAIL]" ;; esac
+    printf ' %s %s  %s %s\n' "$tag" "$p" "${m#-}" "${msg:+($msg)}"
+  fi
+  log "$r $p $m $msg"
+}
+
+out_begin() {
+  if [ "$MACHINE" = 1 ]; then printf 'T\t%s\t%s\n' "$1" "$2"
+  else echo; echo "== $2: $1 package(s) =="; fi
+}
+
+out_end() {
+  if [ "$MACHINE" = 1 ]; then printf 'S\t%s\t%s\t%s\n' "$N_OK" "$N_SKIP" "$N_FAIL"
+  else echo "-- done: $N_OK ok, $N_SKIP skipped, $N_FAIL failed"; echo; fi
+}
+
+# ---------------------------------------------------------------- lock
+lock() {
+  mkdir -p "$RUN"
+  if mkdir "$RUN/lock" 2>/dev/null; then
+    echo $$ >"$RUN/lock/pid"
+    trap 'rm -rf "$RUN/lock"' EXIT
+    trap 'rm -rf "$RUN/lock"; exit 130' INT TERM
+    return 0
+  fi
+  op="$(cat "$RUN/lock/pid" 2>/dev/null)"
+  if [ -n "$op" ] && [ "$op" != "$$" ] && kill -0 "$op" 2>/dev/null; then
+    die "Another operation is running (pid $op)."
+  fi
+  rm -rf "$RUN/lock"
+  lock
+}
+
+# ---------------------------------------------------------------- apk backup
+backup_apk() {
+  d="$APKDIR/$1"
+  rm -rf "$d"; mkdir -p "$d"
+  paths="$(pmc path --user "$UIDN" "$1" | sed -n 's/^package://p')"
+  [ -z "$paths" ] && { rm -rf "$d"; return 1; }
+  for f in $paths; do
+    cp -f "$f" "$d/" 2>/dev/null || { rm -rf "$d"; return 1; }
+  done
+  return 0
+}
+
+install_backup() {
+  d="$APKDIR/$1"; total=0
+  for f in "$d"/*.apk; do
+    [ -f "$f" ] || return 1
+    sz=$(stat -c %s "$f"); total=$((total + sz))
+  done
+  out="$(pmc install-create --user "$UIDN" -S "$total")"
+  sid="$(printf '%s' "$out" | sed -n 's/.*\[\([0-9][0-9]*\)\].*/\1/p')"
+  [ -z "$sid" ] && return 1
+  for f in "$d"/*.apk; do
+    sz=$(stat -c %s "$f")
+    w="$(cat "$f" | cmd package install-write -S "$sz" "$sid" "${f##*/}" - 2>&1 | cat)"
+    case "$w" in *Success*) ;; *) pmc install-abandon "$sid" >/dev/null; return 1 ;; esac
+  done
+  case "$(pmc install-commit "$sid")" in *Success*) return 0 ;; esac
+  return 1
+}
+
+# ---------------------------------------------------------------- core
+remove_one() {
+  p="$1"; mode="$2"; note=""
+  valid_pkg "$p" || { res fail "$p" - "invalid package name"; return; }
+  if is_protected "$p"; then res skip "$p" - "protected"; return; fi
+  if ! inset "$p" all; then res skip "$p" - "not installed"; return; fi
+  if ! inset "$p" inst; then
+    [ -n "$(state_method "$p")" ] && state_add "$p" uninstalled
+    res skip "$p" uninstalled "already removed"; return
+  fi
+
+  if [ "$mode" = "uninstall" ]; then
+    bk=1; sysapp=1
+    inset "$p" sys || sysapp=0
+    if [ "$sysapp" = 0 ]; then backup_apk "$p" || bk=0; fi
+    if [ "$bk" = 1 ]; then
+      out="$(pmc uninstall -k --user "$UIDN" "$p")"
+      case "$out" in
+        *Success*) state_add "$p" uninstalled; res ok "$p" uninstalled ""; return ;;
+      esac
+      [ "$sysapp" = 0 ] && rm -rf "$APKDIR/$p"
+      note="uninstall refused, fell back"
+    else
+      note="apk backup failed, fell back"
+    fi
+  fi
+
+  if inset "$p" dis; then
+    state_add "$p" disabled
+    res ok "$p" disabled "${note:-already disabled}"; return
+  fi
+
+  out="$(pmc disable-user --user "$UIDN" "$p")"
+  case "$out" in
+    *"new state"*disabled*) state_add "$p" disabled; res ok "$p" disabled "$note"; return ;;
+  esac
+
+  out="$(pmc suspend --user "$UIDN" "$p")"
+  case "$out" in
+    *"suspended state: true"*) state_add "$p" suspended; res ok "$p" suspended "${note:-disable refused}"; return ;;
+  esac
+
+  res fail "$p" - "$(printf '%s' "$out" | head -n 1)"
+}
+
+restore_one() {
+  p="$1"; did=""
+  valid_pkg "$p" || { res fail "$p" - "invalid package name"; return; }
+  m="$(state_method "$p")"
+
+  if ! inset "$p" all; then
+    if [ -d "$APKDIR/$p" ]; then
+      if install_backup "$p"; then
+        state_del "$p"; rm -rf "$APKDIR/$p"
+        res ok "$p" reinstalled "from backup"; return
+      fi
+      res fail "$p" - "reinstall from backup failed"; return
+    fi
+    state_del "$p"
+    res skip "$p" - "not on device"; return
+  fi
+
+  if ! inset "$p" inst; then
+    out="$(pmc install-existing --user "$UIDN" "$p")"
+    case "$out" in
+      *"installed for user"*|*Success*) did="installed" ;;
+      *)
+        if [ -d "$APKDIR/$p" ] && install_backup "$p"; then did="reinstalled"
+        else res fail "$p" - "install-existing failed"; return; fi ;;
+    esac
+  fi
+
+  # After a reinstall the old per-user enabled/suspended flags can survive,
+  # so always clear them when we touched the package.
+  if inset "$p" dis || [ "$m" = "disabled" ] || [ -n "$did" ]; then
+    case "$(pmc enable --user "$UIDN" "$p")" in
+      *"new state"*) [ -z "$did" ] && did="enabled" ;;
+    esac
+  fi
+  case "$(pmc unsuspend --user "$UIDN" "$p")" in
+    *"suspended state: false"*) [ "$m" = "suspended" ] && did="${did:+$did+}unsuspended" ;;
+  esac
+
+  state_del "$p"; rm -rf "$APKDIR/$p"
+  if [ -n "$did" ]; then res ok "$p" "$did" ""; else res skip "$p" - "already active"; fi
+}
+
+# Run a batch. $1=remove|restore  $2=label  $3=file with packages
+run_batch() {
+  action="$1"; label="$2"; list="$3"
+  lock
+  cache
+  [ "$action" = "remove" ] && dyn_protect
+  OPID="$(date +%s)"
+  sort -u "$list" | grep . >"$RUN/batch.cur"
+  total=$(grep -c . "$RUN/batch.cur")
+  out_begin "$total" "$label"
+  log "== $action '$label' ($total) mode=$MODE"
+  while IFS= read -r p; do
+    [ -z "$p" ] && continue
+    if [ "$action" = "remove" ]; then remove_one "$p" "$MODE"; else restore_one "$p"; fi
+  done <"$RUN/batch.cur"
+  out_end
+  ops_log "$action" "$label"
+  log_rotate
+}
+
+# ---------------------------------------------------------------- package sources
+profile_pkgs() {
+  id="$1"
+  case "$id" in
+    custom:*)
+      udir_init
+      f="$UDIR/profiles/${id#custom:}.list"
+      [ -f "$f" ] || die "Profile not found: $id"
+      parse_file "$f" ;;
+    *)
+      grep -q "^$id|" "$PROFILES_CONF" 2>/dev/null || die "Unknown profile: $id"
+      grep -v '^#' "$CATALOG" | while IFS='|' read -r pkg risk cat profs rest; do
+        case ",$profs," in *",$id,"*) echo "$pkg" ;; esac
+      done ;;
+  esac
+}
+
+parse_file() {
+  f="$1"
+  [ -f "$f" ] || return 1
+  # the trailing "echo" guarantees a final newline so read never drops the last entry
+  {
+    if grep -q '"packages"' "$f" 2>/dev/null; then
+      tr -d '\r\n' <"$f" \
+        | sed -n 's/.*"packages"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' \
+        | tr ',{}:' '\n\n\n\n' | tr -d '" '
+    else
+      sed -e 's/\r$//' -e 's/#.*$//' "$f" | tr '\t|,;' '    ' \
+        | sed -e 's/^[[:space:]]*//' -e 's/^package://' | cut -d' ' -f1
+    fi
+    echo
+  } | while IFS= read -r p; do valid_pkg "$p" && echo "$p"; done | sort -u
+}
+
+# Collect packages from args into $RUN/batch.in
+# accepts: pkg... | -f FILE | --profile ID | --all | --op ID
+collect() {
+  : >"$RUN/batch.in"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f) shift; parse_file "$1" >>"$RUN/batch.in" || die "Cannot read $1" ;;
+      --profile) shift; profile_pkgs "$1" >>"$RUN/batch.in" ;;
+      --all) state_pkgs >>"$RUN/batch.in" ;;
+      --op) shift; [ -f "$STATE" ] && grep "$TAB$1$TAB" "$STATE" | cut -f1 >>"$RUN/batch.in" ;;
+      --mode) shift; case "$1" in uninstall|disable) MODE="$1" ;; *) die "Bad mode: $1" ;; esac ;;
+      --label) shift; LABEL="$1" ;;
+      *) if valid_pkg "$1"; then echo "$1" >>"$RUN/batch.in"; else die "Invalid package: $1"; fi ;;
+    esac
+    shift
+  done
+}
+
+# ---------------------------------------------------------------- legacy migration
+migrate_legacy() {
+  [ -f "$BASE/.migrated" ] && return 0
+  touch "$BASE/.migrated"
+  udir_init
+  old="$UDIR/disabled.list"
+  [ -f "$old" ] || return 0
+  OPID="legacy"
+  parse_file "$old" | while IFS= read -r p; do
+    inset "$p" all || continue
+    [ -n "$(state_method "$p")" ] && continue
+    if ! inset "$p" inst; then state_add "$p" uninstalled
+    elif inset "$p" dis; then state_add "$p" disabled
+    elif dumpsys package "$p" </dev/null 2>/dev/null | grep -q "suspended=true"; then state_add "$p" suspended
+    fi
+  done
+  [ -f "$UDIR/disable.list" ] && [ ! -f "$UDIR/profiles/legacy-disable.list" ] \
+    && { echo "# NAME: My v0.x disable list"; grep -v '^# *NAME:' "$UDIR/disable.list"; echo; } >"$UDIR/profiles/legacy-disable.list"
+  fix_media "$UDIR"
+  log "migrated legacy lists"
+}
+
+# ---------------------------------------------------------------- info
+gp() { getprop "$1" 2>/dev/null; }
+
+root_manager() {
+  if [ -d /data/adb/ksu ] || [ -f /data/adb/ksud ]; then
+    name="KernelSU"
+    if [ -s "$RUN/all" ]; then
+      if inset com.sukisu.ultra all; then name="SukiSU Ultra"
+      elif inset com.rifsxd.ksunext all; then name="KernelSU Next"
+      elif inset me.weishu.kernelsu all; then name="KernelSU"
+      else name="KernelSU (fork)"; fi
+    fi
+    v="$(/data/adb/ksud -V 2>/dev/null | head -n 1 | sed 's/^ksud //')"
+    echo "$name${v:+ $v}"
+  elif [ -d /data/adb/ap ] || [ -f /data/adb/apd ]; then echo "APatch"
+  elif [ -d /data/adb/magisk ] || command -v magisk >/dev/null 2>&1; then
+    echo "Magisk $(magisk -v 2>/dev/null | cut -d: -f1)"
+  else echo "Unknown"; fi
+}
+
+rom_info() {
+  brand="$(gp ro.product.brand | tr 'A-Z' 'a-z')"
+  ver="$(gp ro.build.version.oplusrom)"
+  [ -z "$ver" ] && ver="$(gp ro.build.version.opporom)"
+  ver="${ver#V}"
+  region=""
+  for k in ro.vendor.oplus.regionmark ro.oplus.regionmark persist.sys.oplus.region ro.oplus.pipeline.region; do
+    region="$(gp $k)"; [ -n "$region" ] && break
+  done
+  case "$brand" in
+    oneplus) [ "$region" = "CN" ] && name="ColorOS" || name="OxygenOS" ;;
+    realme)  name="realme UI" ;;
+    *)       name="ColorOS" ;;
+  esac
+  [ -z "$ver" ] && [ -z "$(gp ro.oplus.image.my_product.type)" ] && name="Non-ColorOS"
+  echo "rom=$name${ver:+ $ver}"
+  echo "region=${region:-?}"
+}
+
+cmd_info() {
+  echo "version=$VER"
+  echo "model=$(gp ro.product.model)"
+  echo "device=$(gp ro.product.device)"
+  echo "brand=$(gp ro.product.brand)"
+  echo "android=$(gp ro.build.version.release)"
+  echo "sdk=$(gp ro.build.version.sdk)"
+  echo "build=$(gp ro.build.display.id)"
+  rom_info
+  echo "root=$(root_manager)"
+  echo "mode=$MODE"
+  echo "reapply_boot=$(conf_get reapply_boot 0)"
+  echo "bootguard=$(conf_get bootguard 1)"
+  echo "restore_on_uninstall=$(conf_get restore_on_uninstall 1)"
+  echo "moddir=$MODDIR"
+  echo "base=$BASE"
+  udir_init
+  echo "userdir=$UDIR"
+  echo "dns_mode=$(settings get global private_dns_mode </dev/null 2>/dev/null | cat)"
+  echo "dns_host=$(settings get global private_dns_specifier </dev/null 2>/dev/null | cat)"
+}
+
+# ---------------------------------------------------------------- data dumps
+cmd_apps() {
+  [ "$1" = "--cached" ] && [ -s "$RUN/all" ] || cache
+  echo "@ALL";   cat "$RUN/all"
+  echo "@SYS";   cat "$RUN/sys"
+  echo "@DIS";   cat "$RUN/dis"
+  echo "@INST";  cat "$RUN/inst"
+  echo "@STATE"; [ -f "$STATE" ] && cat "$STATE"
+  echo "@APK";   ls "$APKDIR" 2>/dev/null
+  echo "@END"
+}
+
+cmd_profiles() {
+  udir_init
+  for f in "$UDIR"/profiles/*.list; do
+    [ -f "$f" ] || continue
+    id="${f##*/}"; id="${id%.list}"
+    nm="$(sed -n 's/^# *NAME: *//p' "$f" | head -n 1)"
+    printf 'C|custom:%s|%s|%s\n' "$id" "${nm:-$id}" "$(parse_file "$f" | tr '\n' ',' | sed 's/,$//')"
+  done
+}
+
+cmd_webinit() {
+  cache
+  migrate_legacy
+  echo "@INFO"; cmd_info
+  echo "@PROTECT"; dyn_protect; for p in $DYN_PROTECT; do echo "$p"; done
+  grep -v '^#' "$PROTECTED" | grep .
+  echo "@PROFILES"; grep -v '^#' "$PROFILES_CONF" | grep .
+  echo "@CUSTOM"; cmd_profiles
+  echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
+  echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
+  cmd_apps --cached
+}
+
+# ---------------------------------------------------------------- profiles / export / import
+safe_name() { printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-40; }
+
+cmd_profile_save() {
+  udir_init
+  nm="$1"; shift
+  [ -z "$nm" ] && die "Usage: profile-save NAME pkg..."
+  id="$(safe_name "$nm")"
+  f="$UDIR/profiles/$id.list"
+  {
+    echo "# NAME: $nm"
+    echo "# Created by OP Debloater $VER on $(date '+%Y-%m-%d %H:%M')"
+    for p in "$@"; do valid_pkg "$p" && echo "$p"; done
+  } >"$f"
+  fix_media "$f"
+  echo "OK custom:$id $f"
+}
+
+cmd_profile_delete() {
+  udir_init
+  id="${1#custom:}"; id="$(safe_name "$id")"
+  rm -f "$UDIR/profiles/$id.list" && echo "OK"
+}
+
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+cmd_export() {
+  udir_init
+  LABEL="removed"
+  : >"$RUN/export.in"
+  if [ $# -eq 0 ]; then state_pkgs >"$RUN/export.in"
+  else
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --profile) shift; profile_pkgs "$1" >>"$RUN/export.in"; LABEL="$1" ;;
+        --label) shift; LABEL="$1" ;;
+        *) valid_pkg "$1" && echo "$1" >>"$RUN/export.in" ;;
+      esac
+      shift
+    done
+  fi
+  n=$(grep -c . "$RUN/export.in")
+  [ "$n" -gt 0 ] || die "Nothing to export."
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  model="$(safe_name "$(gp ro.product.model)")"
+  fn="op-debloat_${model}_$(safe_name "$LABEL")_$stamp"
+  f="$UDIR/exports/$fn.json"
+  {
+    echo "{"
+    echo "  \"format\": \"op-debloat\","
+    echo "  \"schema\": 1,"
+    echo "  \"app_version\": \"$VER\","
+    echo "  \"created\": \"$(date '+%Y-%m-%dT%H:%M:%S%z')\","
+    echo "  \"label\": \"$(json_str "$LABEL")\","
+    echo "  \"device\": \"$(json_str "$(gp ro.product.model)")\","
+    echo "  \"$(rom_info | head -n 1 | sed 's/=/": "/')\","
+    echo "  \"android\": \"$(gp ro.build.version.release)\","
+    echo "  \"count\": $n,"
+    echo "  \"packages\": ["
+    sort -u "$RUN/export.in" | sed 's/.*/    "&",/' | sed '$ s/,$//'
+    echo "  ]"
+    echo "}"
+  } >"$f"
+  { echo "# NAME: $LABEL ($stamp)"; sort -u "$RUN/export.in"; } >"$UDIR/exports/$fn.list"
+  fix_media "$UDIR/exports"
+  dl=""
+  if [ -d "$UROOT/Download" ]; then
+    cp -f "$f" "$UROOT/Download/$fn.json" 2>/dev/null && dl="$UROOT/Download/$fn.json"
+    case "$UROOT" in /data/media/*) chown 1023:1023 "$dl" 2>/dev/null ;; esac
+  fi
+  echo "FILE $f"
+  [ -n "$dl" ] && echo "FILE $dl"
+  echo "COUNT $n"
+}
+
+cmd_scan_imports() {
+  udir_init
+  for d in "$UDIR/import" "$UDIR/exports" "$UROOT/Download"; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*.json "$d"/*.list "$d"/*.txt; do
+      [ -f "$f" ] || continue
+      sz=$(stat -c %s "$f" 2>/dev/null)
+      [ "${sz:-0}" -gt 1048576 ] && continue
+      c=$(parse_file "$f" | grep -c .)
+      [ "$c" -gt 0 ] || continue
+      printf 'F|%s|%s|%s|%s\n' "$f" "$sz" "$(stat -c %Y "$f" 2>/dev/null)" "$c"
+    done
+  done
+}
+
+# ---------------------------------------------------------------- undo / reapply
+last_remove_op() {
+  [ -f "$OPS" ] || return 0
+  grep "^[0-9]*${TAB}remove$TAB" "$OPS" | while IFS="$TAB" read -r op a ok lbl; do
+    [ -f "$STATE" ] && grep -q "$TAB$op$TAB" "$STATE" && echo "$op"
+  done | tail -n 1
+}
+
+cmd_undo() {
+  op="$(last_remove_op)"
+  [ -z "$op" ] && die "Nothing to undo."
+  collect --op "$op"
+  run_batch restore "Undo $(grep "^$op$TAB" "$OPS" | tail -n 1 | cut -f4)" "$RUN/batch.in"
+}
+
+cmd_reapply() {
+  cache
+  : >"$RUN/batch.in"
+  [ -f "$STATE" ] && while IFS="$TAB" read -r p m op ts; do
+    inset "$p" inst || continue          # still uninstalled -> fine
+    inset "$p" dis && continue           # still disabled -> fine
+    [ "$m" = "suspended" ] && continue   # can't cheaply check, leave it
+    echo "$p" >>"$RUN/batch.in"
+  done <"$STATE"
+  if [ ! -s "$RUN/batch.in" ]; then
+    [ "$MACHINE" = 1 ] && printf 'T\t0\tReapply\nS\t0\t0\t0\n' || echo "Nothing came back. All good."
+    return 0
+  fi
+  run_batch remove "Reapply" "$RUN/batch.in"
+}
+
+# ---------------------------------------------------------------- dns
+cmd_dns() {
+  case "$1" in
+    adguard)    host="dns.adguard-dns.com" ;;
+    family)     host="family.adguard-dns.com" ;;
+    cloudflare) host="one.one.one.one" ;;
+    quad9)      host="dns.quad9.net" ;;
+    mullvad)    host="adblock.dns.mullvad.net" ;;
+    nextdns)    host="dns.nextdns.io" ;;
+    off|auto|reset)
+      settings put global private_dns_mode opportunistic </dev/null >/dev/null 2>&1
+      settings delete global private_dns_specifier </dev/null >/dev/null 2>&1
+      echo "DNS automatic"; return 0 ;;
+    get|"") echo "mode=$(settings get global private_dns_mode </dev/null | cat)"
+            echo "host=$(settings get global private_dns_specifier </dev/null | cat)"; return 0 ;;
+    *)
+      case "$1" in *[!A-Za-z0-9.-]*|''|.*) die "Invalid DNS host: $1" ;; esac
+      host="$1" ;;
+  esac
+  settings put global private_dns_specifier "$host" </dev/null >/dev/null 2>&1
+  settings put global private_dns_mode hostname </dev/null >/dev/null 2>&1
+  log "dns -> $host"
+  echo "DNS $host"
+}
+
+cmd_config() {
+  case "$1" in
+    get) conf_get "$2" ""; echo ;;
+    set)
+      k="$2"; v="$3"
+      case "$k=$v" in
+        mode=uninstall|mode=disable|reapply_boot=[01]|bootguard=[01]|restore_on_uninstall=[01]) conf_set "$k" "$v"; echo "OK $k=$v" ;;
+        *) die "Invalid setting: $k=$v" ;;
+      esac ;;
+    *) [ -f "$CONF" ] && cat "$CONF" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- background jobs (WebUI)
+cmd_job() {
+  mkdir -p "$RUN"
+  op="$(cat "$RUN/lock/pid" 2>/dev/null)"
+  if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then echo "BUSY $op"; return 1; fi
+  rm -f "$RUN/job.log" "$RUN/job.done"
+  ( sh "$SELF" -m "$@" >"$RUN/job.log" 2>&1 </dev/null; echo $? >"$RUN/job.done" ) >/dev/null 2>&1 </dev/null &
+  echo "JOB $!"
+}
+
+cmd_job_status() {
+  from="${1:-0}"
+  case "$from" in *[!0-9]*) from=0 ;; esac
+  [ -f "$RUN/job.log" ] && tail -n +"$((from + 1))" "$RUN/job.log"
+  [ -f "$RUN/job.done" ] && echo "@DONE $(cat "$RUN/job.done")"
+}
+
+# ---------------------------------------------------------------- status / action
+cmd_status() {
+  cache
+  n=0; [ -f "$STATE" ] && n=$(grep -c . "$STATE")
+  echo "OP Debloater $VER  |  mode: $MODE"
+  echo "Removed by OP Debloater : $n"
+  echo "Disabled (all)          : $(grep -c . "$RUN/dis")"
+  echo "Uninstalled for user 0  : $(grep -cvxFf "$RUN/inst" "$RUN/all")"
+  if [ "$n" -gt 0 ]; then
+    echo
+    while IFS="$TAB" read -r p m op ts; do printf '  %-12s %s\n' "$m" "$p"; done <"$STATE"
+  fi
+}
+
+cmd_action() {
+  echo "OP Debloater $VER"
+  echo "-------------------------------"
+  cmd_status | head -n 4
+  echo
+  if [ -s "$STATE" ]; then
+    echo "Re-applying your removals (in case an OTA brought apps back)..."
+    cmd_reapply
+  fi
+  echo "Tip: open the WebUI (KernelSU / SukiSU / WebUI X) or run 'su -c debloater' in Termux."
+}
+
+# ---------------------------------------------------------------- terminal menu
+pause() { printf 'Press Enter...'; read -r _x; }
+
+menu_pick_profile() {
+  i=0; : >"$RUN/menu.ids"
+  echo
+  grep -v '^#' "$PROFILES_CONF" | grep . | while IFS='|' read -r id nm desc; do
+    i=$((i + 1)); echo "$id" >>"$RUN/menu.ids"
+    printf '  %2d) %-15s %s\n' "$i" "$nm" "$desc"
+  done
+  i=$(grep -c . "$RUN/menu.ids")
+  cmd_profiles | while IFS='|' read -r t id nm pk; do
+    i=$((i + 1)); echo "$id" >>"$RUN/menu.ids"
+    printf '  %2d) %-15s (custom)\n' "$i" "$nm"
+  done
+  printf 'Profile #: '; read -r n
+  case "$n" in ''|*[!0-9]*) return 1 ;; esac
+  PICK="$(sed -n "${n}p" "$RUN/menu.ids")"
+  [ -n "$PICK" ]
+}
+
+menu_read_pkgs() {
+  printf 'Package names (space separated): '; read -r line
+  : >"$RUN/batch.in"
+  for p in $line; do valid_pkg "$p" && echo "$p" >>"$RUN/batch.in"; done
+  [ -s "$RUN/batch.in" ]
+}
+
+menu() {
+  while :; do
+    clear 2>/dev/null
+    cat <<EOF
+====================================================
+  OP Debloater $VER  -  ColorOS / OxygenOS
+  by Ox1d3x3 · github.com/ox1d3x3/op-debloat
+====================================================
+  Device : $(gp ro.product.model)   Android $(gp ro.build.version.release)
+  $(rom_info | head -n 1 | sed 's/rom=/ROM    : /')
+  Mode   : $MODE
+----------------------------------------------------
+   1) Apply a profile
+   2) Remove packages (type names)
+   3) Restore packages (type names)
+   4) Restore EVERYTHING OP Debloater removed
+   5) Undo last removal
+   6) Re-apply after OTA
+   7) Status / removed list
+   8) Export removed list
+   9) Import a list file and apply
+  10) Private DNS
+  11) Toggle mode (uninstall <-> disable)
+   0) Exit
+EOF
+    printf 'Choice: '; read -r c
+    case "$c" in
+      1) if menu_pick_profile; then collect --profile "$PICK"; run_batch remove "Profile $PICK" "$RUN/batch.in"; fi; pause ;;
+      2) menu_read_pkgs && run_batch remove "Manual" "$RUN/batch.in"; pause ;;
+      3) menu_read_pkgs && run_batch restore "Manual" "$RUN/batch.in"; pause ;;
+      4) collect --all; run_batch restore "Restore all" "$RUN/batch.in"; pause ;;
+      5) ( cmd_undo ); pause ;;
+      6) cmd_reapply; pause ;;
+      7) cmd_status; pause ;;
+      8) ( cmd_export ); pause ;;
+      9) udir_init; echo "Files found:"; cmd_scan_imports | cut -d'|' -f2,5 | tr '|' ' '
+         printf 'Path: '; read -r f
+         if [ -f "$f" ]; then collect -f "$f"; run_batch remove "Import ${f##*/}" "$RUN/batch.in"; fi; pause ;;
+      10) printf 'adguard | family | cloudflare | quad9 | mullvad | off | <host>: '; read -r d; ( cmd_dns "$d" ); pause ;;
+      11) if [ "$MODE" = uninstall ]; then MODE=disable; else MODE=uninstall; fi; conf_set mode "$MODE" ;;
+      0|q) exit 0 ;;
+    esac
+  done
+}
+
+usage() {
+  cat <<EOF
+OP Debloater $VER
+Usage: debloater [command] [args]
+  (no args)                    interactive menu
+  remove  <pkg..|-f FILE|--profile ID> [--mode uninstall|disable]
+  restore <pkg..|-f FILE|--profile ID|--all>
+  apply   <profile-id>         same as: remove --profile ID
+  undo                         restore packages from the last removal
+  reapply                      re-remove tracked apps that came back (OTA)
+  status | info | apps | profiles
+  export [pkg..|--profile ID]  write JSON + .list to /sdcard/debloater/exports
+  parse  <file>                print valid package names found in a file
+  profile-save NAME pkg..      save a custom profile
+  dns    adguard|family|cloudflare|quad9|mullvad|nextdns|off|<host>
+  config [get KEY | set KEY VALUE]   keys: mode reapply_boot bootguard restore_on_uninstall
+Profiles: min rec max ai cn gapps custom:<name>
+EOF
+}
+
+# ---------------------------------------------------------------- main
+ensure_root
+[ -f "$CATALOG" ] || die "Data files not found (catalog.tsv). Reinstall the module."
+
+while [ $# -gt 0 ]; do
+  case "$1" in -m) MACHINE=1; shift ;; *) break ;; esac
+done
+
+LABEL=""
+c="$1"; [ $# -gt 0 ] && shift
+case "$c" in
+  "")              cache; migrate_legacy; menu ;;
+  remove|disable)  collect "$@"; run_batch remove "${LABEL:-Manual}" "$RUN/batch.in" ;;
+  restore|enable)  collect "$@"; run_batch restore "${LABEL:-Restore}" "$RUN/batch.in" ;;
+  apply)           [ -n "$1" ] || die "Usage: apply PROFILE"; id="$1"; shift
+                   collect --profile "$id" "$@"; run_batch remove "Profile $id" "$RUN/batch.in" ;;
+  undo)            cmd_undo ;;
+  reapply)         cmd_reapply ;;
+  status)          cmd_status ;;
+  info)            cache; cmd_info ;;
+  apps)            cmd_apps "$@" ;;
+  profiles)        cmd_profiles ;;
+  profile-pkgs)    profile_pkgs "$1" ;;
+  profile-save)    cmd_profile_save "$@" ;;
+  profile-delete)  cmd_profile_delete "$1" ;;
+  export)          cmd_export "$@" ;;
+  parse)           parse_file "$1" ;;
+  scan-imports)    cmd_scan_imports ;;
+  webinit)         cmd_webinit ;;
+  job)             cmd_job "$@" ;;
+  job-status)      cmd_job_status "$1" ;;
+  dns|--dns)       cmd_dns "$1" ;;
+  config)          cmd_config "$@" ;;
+  log)             tail -n "${1:-200}" "$LOGF" 2>/dev/null ;;
+  action)          cmd_action ;;
+  version|-v)      echo "$VER" ;;
+  # v0.x compatibility
+  --default|default)           collect --profile rec; run_batch remove "Profile rec" "$RUN/batch.in" ;;
+  --breeno|breeno)             collect --profile ai;  run_batch remove "Profile ai" "$RUN/batch.in" ;;
+  --full-restore|full-restore) collect --all; run_batch restore "Restore all" "$RUN/batch.in" ;;
+  help|-h|--help)  usage ;;
+  *)               usage; exit 1 ;;
+esac

@@ -3,106 +3,236 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Debloater V0.9.4</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta name="color-scheme" content="dark light" />
+  <title>OP Debloater</title>
+  <link rel="stylesheet" href="style.css?v=1000" />
 </head>
 <body>
-  <div class="app">
-    <header class="header">
-      <div class="brand">
-        <img class="logo-img" src="logo.png" alt="Debloater logo" />
-        <div class="brand-text">
-          <div class="title">Debloater V0.9.4</div>
-        </div>
-      </div>
+  <div class="app" id="app">
 
-<div class="pills" id="pills">
-        <div class="pill"><span class="k">Version</span><span class="v" id="ver">…</span></div>
-        <div class="pill"><span class="k">Device</span><span class="v" id="dev">…</span></div>
-        <div class="pill"><span class="k">Android</span><span class="v" id="and">…</span></div>
-        <div class="pill"><span class="k">Root</span><span class="v" id="root">…</span></div>
-        <div class="pill"><span class="k">Disabled</span><span class="v" id="dis">…</span></div>
+    <header class="topbar">
+      <img class="logo" src="logo.png" alt="" />
+      <div class="brand">
+        <div class="brand-name">OP Debloater</div>
+        <div class="brand-sub" id="subline">ColorOS · OxygenOS</div>
       </div>
+      <button class="icon-btn" id="btnRefresh" aria-label="Refresh">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+      </button>
     </header>
 
-    <main class="main">
-      <section class="cards" id="cardsMain">
+    <div class="chips" id="devChips"></div>
+
+    <main id="views">
+
+      <!-- HOME -->
+      <section class="view" data-view="home">
+        <div class="stats">
+          <button class="stat" data-goto="apps" data-filter="mine">
+            <span class="stat-n" id="stMine">–</span><span class="stat-l">Removed by me</span>
+          </button>
+          <button class="stat" data-goto="apps" data-filter="bloat">
+            <span class="stat-n accent" id="stBloat">–</span><span class="stat-l">Bloat still active</span>
+          </button>
+          <button class="stat" data-goto="apps" data-filter="disabled">
+            <span class="stat-n" id="stDis">–</span><span class="stat-l">Disabled (all)</span>
+          </button>
+          <button class="stat" data-goto="apps" data-filter="removed">
+            <span class="stat-n" id="stRem">–</span><span class="stat-l">Uninstalled (user 0)</span>
+          </button>
+        </div>
+
         <div class="card">
-          <div class="card-h">
-            <div class="card-t">1) Default Optimise</div>
-            <div class="card-d">Disable a curated set of ColorOS CN bloat (safe defaults).</div>
-          </div>
-          <div class="card-a">
-            <button class="btn primary" id="runDefault">Run</button>
+          <div class="card-title">Quick actions</div>
+          <div class="qa">
+            <button class="qa-btn primary" data-action="review-rec">
+              <b>Debloat (Recommended)</b><span>Review and apply the safe default set</span>
+            </button>
+            <button class="qa-btn" data-action="reapply">
+              <b>Re-apply after OTA</b><span>Remove tracked apps that came back</span>
+            </button>
+            <button class="qa-btn" data-action="undo">
+              <b>Undo last removal</b><span id="undoHint">Restore the most recent batch</span>
+            </button>
+            <button class="qa-btn danger" data-action="restore-all">
+              <b>Restore everything</b><span>Bring back all apps OP Debloater removed</span>
+            </button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-h">
-            <div class="card-t">2) Breeno Disable</div>
-            <div class="card-d">Force-disable Breeno assistant related packages (where present).</div>
-          </div>
-          <div class="card-a">
-            <button class="btn primary" id="runBreeno">Run</button>
-          </div>
+          <div class="card-title">Recent activity</div>
+          <div id="opsList" class="ops"><div class="muted">No activity yet.</div></div>
         </div>
+      </section>
 
-        <div class="card">
-          <div class="card-h">
-            <div class="card-t">3) DNS Set</div>
-            <div class="card-d">Set Android Private DNS (quick presets).</div>
+      <!-- APPS -->
+      <section class="view" data-view="apps" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="q" type="search" placeholder="Search name or package" autocomplete="off" />
           </div>
-          <div class="card-a split">
-            <select class="select" id="dnsMode">
-              <option value="adguard">AdGuard (dns.adguard-dns.com)</option>
-              <option value="family">AdGuard Family (family.adguard-dns.com)</option>
-              <option value="auto">Automatic (reset)</option>
-            </select>
-            <button class="btn primary" id="runDns">Run</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-h">
-            <div class="card-t">4) Full Restore</div>
-            <div class="card-d">Re-enable all packages affected by Default Optimise + Breeno Disable (hard-coded).</div>
-          </div>
-          <div class="card-a">
-            <button class="btn primary" id="runFullRestore">Run</button>
-          </div>
-        </div>
-
-        <div class="card note">
-          <div class="card-h">
-            <div class="card-t">Need more options?</div>
-            <div class="card-d">
-              For custom profiles, manual disable/restore, and advanced controls use <b>Termux</b>:
-              <div class="code">su<br/>debloater</div>
+          <div class="row">
+            <div class="seg" id="segType">
+              <button data-v="all" class="on">All</button>
+              <button data-v="sys">System</button>
+              <button data-v="user">User</button>
             </div>
+            <select id="fState" class="sel">
+              <option value="any">Any state</option>
+              <option value="active">Active</option>
+              <option value="bloat">Bloat (active)</option>
+              <option value="disabled">Disabled</option>
+              <option value="removed">Uninstalled</option>
+              <option value="mine">Removed by me</option>
+            </select>
           </div>
+          <div class="row">
+            <label class="toggle"><input type="checkbox" id="fKnown" /><span></span>Known bloat only</label>
+            <select id="fSort" class="sel sm">
+              <option value="name">Sort: name</option>
+              <option value="risk">Sort: risk</option>
+              <option value="cat">Sort: category</option>
+              <option value="state">Sort: state</option>
+            </select>
+          </div>
+          <div class="filterchip" id="profChip" hidden>
+            <span id="profChipText"></span><button id="profChipX" aria-label="Clear profile filter">✕</button>
+          </div>
+          <div class="countline">
+            <span id="countText">–</span>
+            <span class="links"><button id="selVisible">Select visible</button><button id="selClear">Clear</button></span>
+          </div>
+        </div>
+        <div id="appList" class="list"></div>
+        <div id="listSentinel" class="sentinel"></div>
+      </section>
+
+      <!-- PROFILES -->
+      <section class="view" data-view="profiles" hidden>
+        <div class="card hint" id="profSelHint" hidden>
+          <span id="profSelText"></span>
+          <button class="btn sm primary" id="btnSaveProfile">Save selection as profile</button>
+        </div>
+        <div id="profList" class="profiles"></div>
+      </section>
+
+      <!-- BACKUP -->
+      <section class="view" data-view="backup" hidden>
+        <div class="card">
+          <div class="card-title">Export</div>
+          <p class="muted">Saves JSON + .list to <code id="expDir">/sdcard/debloater/exports</code> and a copy in Download.</p>
+          <div class="btnrow">
+            <button class="btn primary" id="btnExportMine">Export removed apps</button>
+            <button class="btn" id="btnExportSel">Export selection</button>
+          </div>
+          <div id="exportResult" class="result" hidden></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Import</div>
+          <p class="muted">OP Debloater JSON, old <code>.list</code> files, <code>pm list</code> output or any text with package names.
+            Drop files in <code id="impDir">/sdcard/debloater/import</code> or Download.</p>
+          <div class="btnrow">
+            <button class="btn" id="btnScan">Scan for files</button>
+            <label class="btn file">Pick file…<input type="file" id="filePick" accept=".json,.list,.txt,text/plain,application/json" /></label>
+          </div>
+          <div id="importFiles" class="files"></div>
+          <details class="paste">
+            <summary>Paste a list</summary>
+            <textarea id="pasteBox" rows="6" placeholder="com.example.one&#10;com.example.two"></textarea>
+            <button class="btn sm" id="btnParsePaste">Read list</button>
+          </details>
         </div>
       </section>
 
-      <section class="output" id="outputMain">
-        <div class="output-h">
-          <div class="output-t">Output</div>
-          <div class="output-a">
-            <button class="btn" id="copyOut">Copy</button>
-            <button class="btn" id="clearOut">Clear</button>
+      <!-- TOOLS -->
+      <section class="view" data-view="tools" hidden>
+        <div class="card">
+          <div class="card-title">Removal method</div>
+          <div class="radio-group" id="modeGroup">
+            <label class="radio"><input type="radio" name="mode" value="uninstall" />
+              <span><b>Uninstall for user, fall back to disable</b><small>Cleanest. Hidden from the system, fully restorable. If a ROM refuses, it is disabled instead.</small></span></label>
+            <label class="radio"><input type="radio" name="mode" value="disable" />
+              <span><b>Disable only</b><small>Classic freeze. Apps stay installed but can't run.</small></span></label>
           </div>
         </div>
-        <pre class="output-box" id="out">(ready)</pre>
-      </section>
 
-      
+        <div class="card">
+          <div class="card-title">Safety & automation</div>
+          <label class="setting"><span><b>Boot-loop guard</b><small>3 unfinished boots in a row → restore everything automatically</small></span>
+            <span class="switch"><input type="checkbox" data-conf="bootguard" /><i></i></span></label>
+          <label class="setting"><span><b>Re-apply on boot</b><small>Remove tracked apps again if an OTA brought them back</small></span>
+            <span class="switch"><input type="checkbox" data-conf="reapply_boot" /><i></i></span></label>
+          <label class="setting"><span><b>Restore when module is removed</b><small>Uninstalling the module brings every app back</small></span>
+            <span class="switch"><input type="checkbox" data-conf="restore_on_uninstall" /><i></i></span></label>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Private DNS</div>
+          <p class="muted" id="dnsNow">Current: –</p>
+          <div class="row">
+            <select id="dnsSel" class="sel grow">
+              <option value="adguard">AdGuard (ad blocking)</option>
+              <option value="family">AdGuard Family</option>
+              <option value="mullvad">Mullvad (ad blocking)</option>
+              <option value="cloudflare">Cloudflare 1.1.1.1</option>
+              <option value="quad9">Quad9</option>
+              <option value="nextdns">NextDNS</option>
+              <option value="custom">Custom host…</option>
+              <option value="off">Automatic (reset)</option>
+            </select>
+            <button class="btn primary" id="btnDns">Apply</button>
+          </div>
+          <input id="dnsCustom" class="input" placeholder="dns.example.com" hidden />
+        </div>
+
+        <div class="card">
+          <div class="card-title">Log</div>
+          <div class="btnrow"><button class="btn" id="btnLog">Show log</button><button class="btn" id="btnCopyLog">Copy</button></div>
+          <pre id="logBox" class="log" hidden></pre>
+        </div>
+
+        <div class="card about">
+          <div><b>OP Debloater</b> <span id="aboutVer"></span> · by Ox1d3x3</div>
+          <div class="muted">Terminal: <code>su -c debloater</code> · Data: <code>/data/adb/op-debloat</code></div>
+          <div class="muted" id="aboutPaths"></div>
+        </div>
+      </section>
     </main>
 
-    <footer class="footer">
-      <div class="footer-t">Debloater V0.9.4</div>
-    </footer>
+    <!-- selection bar -->
+    <div class="selbar" id="selBar" hidden>
+      <span id="selCount">0 selected</span>
+      <div class="selbar-a">
+        <button class="btn sm ghost" id="btnSelMore" aria-label="More">⋯</button>
+        <button class="btn sm" id="btnSelRestore">Restore</button>
+        <button class="btn sm danger" id="btnSelRemove">Remove</button>
+      </div>
+    </div>
+
+    <nav class="tabbar" id="tabbar">
+      <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+      <button data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Apps</span></button>
+      <button data-tab="profiles"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Profiles</span></button>
+      <button data-tab="backup"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg><span>Backup</span></button>
+      <button data-tab="tools"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.4-6.4-1.4 1.4M7 17l-1.4 1.4m12.8 0L17 17M7 7 5.6 5.6"/></svg><span>Tools</span></button>
+    </nav>
+
+    <!-- modal -->
+    <div class="modal" id="modal" hidden>
+      <div class="sheet" role="dialog" aria-modal="true">
+        <div class="sheet-h"><div class="sheet-t" id="mTitle"></div></div>
+        <div class="sheet-b" id="mBody"></div>
+        <div class="sheet-f" id="mFoot"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+    <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.v0904.mjs"></script>
-  <script nomodule src="app.v0904.legacy.js"></script>
+  <script type="module" src="app.js?v=1000"></script>
 </body>
 </html>

@@ -1,88 +1,65 @@
 #!/system/bin/sh
+# OP Debloater - late start service
 MODDIR=${0%/*}
-MID="debloater_systemless_x1"
+BASE=/data/adb/op-debloat
+ENG="$MODDIR/bin/debloater"
+MODID=debloater_systemless_x1
 
-# Candidate module directories (Magisk / KernelSU / APatch)
-CANDIDATES="
-/data/adb/modules/${MID}
-/data/adb/ksu/modules/${MID}
-/data/adb/apatch/modules/${MID}
-"
+mkdir -p "$BASE/bin" "$BASE/data" "$BASE/logs"
+chmod 0755 "$ENG" 2>/dev/null
 
-# Bin dirs that are commonly on PATH for different managers
-BIN_DIRS="
-/data/adb/ksu/bin
-/data/adb/ap/bin
-/data/adb/magisk
-/data/local/bin
-"
+# Keep a copy of the engine + data outside the module dir so uninstall.sh
+# can still restore apps after the module folder is deleted.
+cp -f "$ENG" "$BASE/bin/debloater" 2>/dev/null
+cp -f "$MODDIR"/data/* "$BASE/data/" 2>/dev/null
+chmod 0755 "$BASE/bin/debloater" 2>/dev/null
 
-# Write launcher helper
-write_launcher() {
-  DEST="$1"
-  [ -z "$DEST" ] && return 1
-  mkdir -p "$(dirname "$DEST")" 2>/dev/null
-  cat > "$DEST" <<'EOF_LAUNCH'
+# Terminal launcher for root managers whose bin dir is on the su PATH.
+# (Magisk mounts system/bin/debloater directly.)
+for d in /data/adb/ksu/bin /data/adb/ap/bin; do
+  [ -d "$d" ] || continue
+  cat > "$d/debloater" <<EOF
 #!/system/bin/sh
-# Debloater universal launcher
-MID="debloater_systemless_x1"
+# OP Debloater launcher
+exec sh /data/adb/modules/$MODID/bin/debloater "\$@"
+EOF
+  chmod 0755 "$d/debloater"
+done
 
-# 1) If mounted to /system/bin (Magisk / overlayfs metamodule)
-if [ -x /system/bin/debloater ]; then
-  exec /system/bin/debloater "\$@"
-fi
-
-# 2) Magisk-style module path
-if [ -x "/data/adb/modules/\${MID}/system/bin/debloater" ]; then
-  exec "/data/adb/modules/\${MID}/system/bin/debloater" "\$@"
-fi
-
-# 3) KernelSU / KSU Next style module path
-if [ -x "/data/adb/ksu/modules/\${MID}/system/bin/debloater" ]; then
-  exec "/data/adb/ksu/modules/\${MID}/system/bin/debloater" "\$@"
-fi
-
-# 4) APatch style module path (best-effort)
-if [ -x "/data/adb/apatch/modules/\${MID}/system/bin/debloater" ]; then
-  exec "/data/adb/apatch/modules/\${MID}/system/bin/debloater" "\$@"
-fi
-
-# 5) Fallback copy created by module boot scripts
-if [ -x "/data/local/tmp/debloater" ]; then
-  exec "/data/local/tmp/debloater" "\$@"
-fi
-
-echo "Debloater launcher: debloater not found."
-echo "Try running one of these directly:"
-echo "  /data/adb/modules/\${MID}/system/bin/debloater"
-echo "  /data/adb/ksu/modules/\${MID}/system/bin/debloater"
-echo "  /data/local/tmp/debloater"
-exit 127
-
-EOF_LAUNCH
-  chmod 0755 "$DEST" 2>/dev/null
+wait_pm() {
+  i=0
+  while [ $i -lt 90 ]; do
+    cmd package list packages android </dev/null 2>/dev/null | cat | grep -q '^package:' && return 0
+    sleep 2; i=$((i + 1))
+  done
+  return 1
 }
 
-# Ensure debloater binary is executable and create fallback copy
-for D in $CANDIDATES; do
-  BIN="$D/system/bin/debloater"
-  if [ -f "$BIN" ]; then
-    chmod 0755 "$BIN" 2>/dev/null
-    cp "$BIN" /data/local/tmp/debloater 2>/dev/null
-    chmod 0755 /data/local/tmp/debloater 2>/dev/null
-  fi
-done
+log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$BASE/logs/debloater.log"; }
 
-# Install launcher into manager bin dirs if present
-for BD in $BIN_DIRS; do
-  if [ -d "$BD" ]; then
-    write_launcher "$BD/debloater"
+# --- Boot-loop rescue ---
+if [ -f "$BASE/rescue" ]; then
+  log "BOOTGUARD: rescue mode - restoring all removed packages"
+  if wait_pm; then
+    cp -f "$BASE/state.tsv" "$BASE/state.rescue.$(date +%Y%m%d-%H%M%S).tsv" 2>/dev/null
+    sh "$ENG" restore --all --label "Boot-loop rescue" >> "$BASE/logs/debloater.log" 2>&1
   fi
-done
-
-# Also keep /system/bin overlay executable if it exists
-if [ -f /system/bin/debloater ]; then
-  chmod 0755 /system/bin/debloater 2>/dev/null
+  rm -f "$BASE/rescue"
+  echo 0 > "$BASE/bootcount"
 fi
 
+# --- Wait for boot to complete, then reset the guard ---
+i=0
+until [ "$(getprop sys.boot_completed)" = "1" ]; do
+  sleep 3; i=$((i + 1))
+  [ $i -gt 200 ] && exit 0
+done
+sleep 30
+echo 0 > "$BASE/bootcount"
+
+# --- Optional: re-apply removals that came back (OTA / ROM resets) ---
+if grep -q '^reapply_boot=1' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then
+  log "boot: reapply"
+  sh "$ENG" reapply >> "$BASE/logs/debloater.log" 2>&1
+fi
 exit 0

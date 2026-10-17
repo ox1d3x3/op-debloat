@@ -1,21 +1,25 @@
 #!/system/bin/sh
+# OP Debloater installer (Magisk / KernelSU / SukiSU / KSU Next / APatch)
 
-# Simple device detection for install banner
-DEVICE="$(getprop ro.product.model 2>/dev/null)"
-[ -z "$DEVICE" ] && DEVICE="$(getprop ro.product.device 2>/dev/null)"
-[ -z "$DEVICE" ] && DEVICE="Unknown"
+BASE=/data/adb/op-debloat
 
-ANDROID="$(getprop ro.build.version.release 2>/dev/null)"
-[ -z "$ANDROID" ] && ANDROID="Unknown"
+gp() { getprop "$1" 2>/dev/null; }
+MOD_VER="$(grep -m1 '^version=' "$MODPATH/module.prop" | cut -d= -f2-)"
 
-# Read version from module.prop (always correct)
-MOD_VER="$(grep -m1 '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2-)"
-[ -z "$MOD_VER" ] && MOD_VER="unknown"
+if [ "$KSU" = "true" ]; then
+  ROOTMGR="KernelSU family (ksud ${KSU_VER_CODE:-?})"
+elif [ "$APATCH" = "true" ]; then
+  ROOTMGR="APatch"
+else
+  ROOTMGR="Magisk ${MAGISK_VER:-}"
+fi
+
+OPLUSROM="$(gp ro.build.version.oplusrom)"
+BRAND="$(gp ro.product.brand)"
 
 ui_print "===================================================="
-ui_print " Debloater - Oppo/ColorOS (CN) by Ox1d3x3"
-ui_print " Version ${MOD_VER}"
-ui_print " Github: @ox1d3x3"
+ui_print "  OP Debloater ${MOD_VER} - ColorOS / OxygenOS"
+ui_print "  by Ox1d3x3  -  github.com/ox1d3x3/op-debloat"
 ui_print "                   __   __  __"
 ui_print "                  \\ \\ / / /_ |"
 ui_print "                   \\ V /   | |"
@@ -23,53 +27,54 @@ ui_print "                    > <    | |"
 ui_print "                   / . \\   | |"
 ui_print "                  /_/ \\_\\  |_|"
 ui_print "===================================================="
-ui_print " Device   : $DEVICE"
-ui_print " Android  : $ANDROID"
-ui_print " List dir : /sdcard/debloater"
-ui_print " ModuleID : debloater_systemless_x1"
+ui_print " Device  : $(gp ro.product.model) ($BRAND)"
+ui_print " Android : $(gp ro.build.version.release) (SDK $(gp ro.build.version.sdk))"
+ui_print " ROM     : ${OPLUSROM:-not detected}"
+ui_print " Root    : $ROOTMGR"
 ui_print "===================================================="
-ui_print ""
-ui_print "- Installing into: $MODPATH"
 
-# Ensure binary is executable
-if [ -f "$MODPATH/system/bin/debloater" ]; then
-  set_perm "$MODPATH/system/bin/debloater" 0 0 0755
+if [ -z "$OPLUSROM" ]; then
+  ui_print " ! ColorOS / OxygenOS not detected."
+  ui_print "   The module still installs, but the catalog targets OPLUS ROMs."
+fi
+
+API="$(gp ro.build.version.sdk)"
+if [ -n "$API" ] && [ "$API" -lt 34 ]; then
+  ui_print " ! Android 14+ (ColorOS/OxygenOS 14+) is recommended. Continuing."
+fi
+
+ui_print "- Setting permissions"
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+set_perm "$MODPATH/bin/debloater" 0 0 0755
+set_perm "$MODPATH/system/bin/debloater" 0 0 0755
+for s in service.sh post-fs-data.sh uninstall.sh action.sh; do
+  [ -f "$MODPATH/$s" ] && set_perm "$MODPATH/$s" 0 0 0755
+done
+
+ui_print "- Preparing $BASE"
+mkdir -p "$BASE/bin" "$BASE/data" "$BASE/logs" "$BASE/run" "$BASE/apk"
+cp -f "$MODPATH/bin/debloater" "$BASE/bin/debloater"
+cp -f "$MODPATH"/data/* "$BASE/data/"
+chmod 0755 "$BASE/bin/debloater"
+# a fresh install should not trip the boot-loop guard
+echo 0 > "$BASE/bootcount"
+rm -f "$BASE/rescue"
+
+# Remove launchers left by v0.x (they had an argument-passing bug)
+for d in /data/adb/ksu/bin /data/adb/ap/bin /data/local/bin; do
+  [ -f "$d/debloater" ] && grep -q "Debloater universal launcher" "$d/debloater" 2>/dev/null && rm -f "$d/debloater"
+done
+rm -f /data/local/tmp/debloater
+
+if [ -d /data/adb/ksu/bin ] || [ -d /data/adb/ap/bin ]; then
+  ui_print "- Terminal command 'debloater' will be available after reboot"
 fi
 
 ui_print ""
-ui_print "- Optional: Run Default Optimise now?"
-ui_print "  Vol+ = Yes (run now)"
-ui_print "  Vol- = No  (skip)"
-ui_print "  (Auto-skip after 8 seconds if no key detected)"
-
-TMPDIR="${TMPDIR:-/data/local/tmp}"
-run_now=0
-
-# Volume key prompt (safe): waits up to 8 seconds, then auto-skips
-if command -v getevent >/dev/null 2>&1 && [ -d /dev/input ]; then
-  TMPF="$TMPDIR/debloater_volkey.$$"
-  (getevent -qlc 1 2>/dev/null > "$TMPF") &
-  GE_PID=$!
-  (sleep 8; kill $GE_PID 2>/dev/null) &
-  KILL_PID=$!
-  wait $GE_PID 2>/dev/null
-  kill $KILL_PID 2>/dev/null
-  EVENT="$(cat "$TMPF" 2>/dev/null)"
-  rm -f "$TMPF"
-  echo "$EVENT" | grep -q "KEY_VOLUMEUP" && run_now=1
-  echo "$EVENT" | grep -q "KEY_VOLUMEDOWN" && run_now=0
-fi
-
-if [ "$run_now" = "1" ]; then
-  ui_print "- Running Default Optimise..."
-  sh "$MODPATH/system/bin/debloater" --default
-  ui_print "- Default Optimise finished."
-else
-  ui_print "- Skipped Default Optimise."
-fi
-
+ui_print " How to use:"
+ui_print "  * KernelSU / SukiSU / KSU Next / APatch: open the module WebUI"
+ui_print "  * Magisk: use WebUI X or KsuWebUI app, or the Action button"
+ui_print "  * Terminal: su -c debloater"
 ui_print ""
-ui_print "NOTE: For more customisation or full restore:"
-ui_print "      Use Termux -> run: su ; debloater"
-ui_print ""
-ui_print "- Install complete."
+ui_print " Your old /sdcard/debloater lists are migrated on first run."
+ui_print "- Done"

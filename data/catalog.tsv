@@ -1,0 +1,202 @@
+# OP Debloater catalog — ColorOS / OxygenOS 15-17 (CN + Global)
+# Format: package|risk|category|profiles|name|description
+#   risk     : safe | caution | expert
+#   profiles : comma list of built-in profile ids (see profiles.conf), or - for none
+# Packages that are not installed on a device are skipped automatically.
+# Anything in protected.txt is never touched, even if listed here.
+
+# ---------------- Ads & Analytics ----------------
+com.opos.ads|safe|Ads & Analytics|min,rec,max,cn|OPPO Ads Service|System ad SDK that serves ads in feeds, store and system apps
+com.heytap.habit.analysis|safe|Ads & Analytics|min,rec,max|Habit Analysis|Analyses usage habits for recommendations
+com.oplus.statistics.rom|safe|Ads & Analytics|min,rec,max|ROM Statistics|Uploads usage statistics
+com.coloros.activation|safe|Ads & Analytics|min,rec,max|Activation Stats|Sends device activation data
+com.coloros.bootreg|safe|Ads & Analytics|min,rec,max|Boot Registration|First-boot registration ping
+com.oppo.ctautoregist|safe|Ads & Analytics|min,rec,max,cn|CT Auto Register|China Telecom auto-registration
+com.oplus.logkit|safe|Ads & Analytics|min,rec,max|Log Kit|Diagnostic log collection tool
+com.oplus.olc|safe|Ads & Analytics|rec,max|Log Collector|Background log and crash collection
+com.oplus.crashbox|safe|Ads & Analytics|rec,max|Crash Box|Crash report uploader
+com.oplus.onetrace|safe|Ads & Analytics|rec,max|OneTrace|Performance trace collection
+com.oplus.feedback|safe|Ads & Analytics|max|Feedback|Feedback and bug report app
+com.heytap.openid|caution|Ads & Analytics|max|OpenID|Advertising/device ID provider; some HeyTap logins use it
+com.heytap.mcs|caution|Ads & Analytics|max,cn|HeyTap Push|Push channel for HeyTap apps (promos and their notifications)
+com.android.traceur|safe|Ads & Analytics|rec,max|System Tracing|Developer tracing tool
+
+# ---------------- Store & Promotions ----------------
+com.heytap.market|safe|Store & Promotions|rec,max,cn|App Market|HeyTap app store; pushes app promotions
+com.oppo.market|safe|Store & Promotions|rec,max,cn|App Market (legacy)|Older OPPO app store
+com.nearme.gamecenter|safe|Store & Promotions|rec,max,cn|Game Center|Game store and promotions
+com.heytap.vip|safe|Store & Promotions|rec,max,cn|HeyTap VIP|Membership and points
+com.oplus.member|safe|Store & Promotions|rec,max|Member Center|Membership / rewards
+com.oneplus.store|safe|Store & Promotions|rec,max|OnePlus Store|OnePlus shop app
+com.oneplus.bbs|safe|Store & Promotions|rec,max|OnePlus Community|Forum app
+com.oplus.contentportal|safe|Store & Promotions|rec,max|Content Portal|Recommended content hub
+
+# ---------------- Browser & Search ----------------
+com.heytap.browser|safe|Browser & Search|rec,max,cn|Browser|HeyTap browser with news feed
+com.coloros.browser|safe|Browser & Search|rec,max,cn|Browser (ColorOS)|Stock ColorOS browser
+com.android.browser|safe|Browser & Search|rec,max|Browser (stock)|AOSP browser
+com.heytap.quicksearchbox|caution|Browser & Search|max,cn|Global Search|HeyTap swipe-down search; launcher search falls back or stops
+
+# ---------------- Media & Content ----------------
+com.heytap.music|safe|Media & Content|rec,max,cn|Music|HeyTap music
+com.heytap.reader|safe|Media & Content|rec,max,cn|Reader|E-book store
+com.heytap.yoli|safe|Media & Content|rec,max,cn|Yoli Video|Short video feed
+com.coloros.video|safe|Media & Content|rec,max|Video Player|Stock video player
+com.coloros.karaoke|safe|Media & Content|rec,max,cn|Karaoke|Karaoke effects service
+andes.oplus.documentsreader|safe|Media & Content|rec,max|Documents Reader|Office/PDF viewer
+com.heytap.pictorial|safe|Customisation|rec,max,cn|Lock Screen Magazine|Rotating lock-screen wallpapers with ads
+com.heytap.colorfulengine|caution|Customisation|max|Colorful Engine|Live / AI wallpaper engine
+com.heytap.themestore|caution|Customisation|-|Theme Store (legacy)|Themes, icons and wallpapers stop working
+
+# ---------------- HeyTap / OPPO ecosystem ----------------
+com.heytap.cloud|caution|Ecosystem|max,cn|HeyTap Cloud|Cloud backup and sync
+com.heytap.smarthome|safe|Ecosystem|rec,max,cn|Smart Home|IoT control app
+com.heytap.health|safe|Ecosystem|max,cn|HeyTap Health|Needed for OPPO watch / band
+com.heytap.accessory|caution|Ecosystem|max,cn|Accessories|Needed for some earbud / watch pairing
+com.heytap.mydevices|caution|Ecosystem|max,cn|My Devices|Connected-device hub
+com.heytap.tas|caution|Ecosystem|max|HeyTap TAS|Service framework; restore if account or cloud features break
+com.heytap.usercenter|expert|Ecosystem|-|HeyTap Account|Breaks account sign-in, theme store, cloud
+com.heytap.htms|expert|Ecosystem|-|HeyTap Mobile Services|Core HeyTap framework used by many apps
+com.oplus.pay|safe|Ecosystem|rec,max,cn|OPPO Pay|Payment service (CN)
+com.finshell.wallet|safe|Ecosystem|rec,max,cn|Wallet|OPPO/HeyTap wallet (CN)
+com.oplus.omoji|safe|Ecosystem|rec,max|Omoji|Avatar stickers
+com.oplus.ocar|safe|Ecosystem|rec,max|OCar|Car connection
+com.heytap.opluscarlink|safe|Ecosystem|rec,max|CarLink|Car connection
+com.coloros.oshare|caution|Ecosystem|-|OShare|Nearby sharing with OPPO/OnePlus devices
+
+# ---------------- Breeno / AI ----------------
+com.heytap.speechassist|safe|AI & Breeno|ai,rec,max|Breeno Assistant|Voice assistant
+com.oplus.ovoicemanager|safe|AI & Breeno|ai,max|Voice Manager|Voice wake-up manager
+com.oplus.ovoicemanager.wakeup|safe|AI & Breeno|ai,max|Voice Wake-up|Hotword detection
+com.coloros.colordirectservice|safe|AI & Breeno|ai,max|Screen Recognition|Breeno screen text/image recognition
+com.oplus.aicall|safe|AI & Breeno|ai,max|AI Call|AI call assistant / translation
+com.oplus.aiwriter|safe|AI & Breeno|ai,max|AI Writer|AI writing tools
+com.oplus.aiwidgets|safe|AI & Breeno|ai,max|AI Widgets|AI widget suite
+com.oplus.aiunit|caution|AI & Breeno|ai|AI Unit|AI engine used by Gallery AI edits, Notes summaries
+com.oplus.obrain|caution|AI & Breeno|ai|OBrain|On-device AI model service
+com.oplus.metis|caution|AI & Breeno|ai|Metis|AI suggestion engine
+com.oplus.matrix|caution|AI & Breeno|ai|Matrix|AI service component
+com.oplus.deepthinker|expert|AI & Breeno|-|DeepThinker|Intelligence engine also used for battery/performance scheduling
+com.oplus.atlas|expert|System Services|-|Atlas|System service used by audio/system features
+
+# ---------------- Smart services ----------------
+com.coloros.sceneservice|caution|Smart Services|max|Scene Service|Location/time based smart suggestions
+com.coloros.assistantscreen|caution|Smart Services|max|Assistant Screen|Shelf / smart assistant page
+com.oplus.pantanal.ums|expert|Smart Services|-|Pantanal|Fluid Cloud / live alerts; can break notifications
+
+# ---------------- Tools ----------------
+com.coloros.familyguard|safe|Tools|rec,max|Family Guard|Parental monitoring
+com.coloros.childrenspace|safe|Tools|rec,max|Kid Space|Children mode
+com.coloros.smartdrive|safe|Tools|rec,max|Driving Mode|Driving mode
+com.coloros.healthcheck|safe|Tools|max|Phone Diagnostics|Hardware self-check
+com.coloros.compass2|safe|Tools|max|Compass|Compass app
+com.coloros.translate|safe|Tools|max|Translate|Translation app
+com.coloros.ocrscanner|safe|Tools|max|Scanner|Document scanner
+com.heytap.datamigration|safe|Tools|max|Phone Clone|Only needed when migrating phones
+com.coloros.backuprestore|caution|Tools|max|Backup & Restore|Local backup
+com.coloros.weather2|caution|Tools|-|Weather|Weather app (widgets / clock use it)
+com.coloros.weather.service|caution|Tools|-|Weather Service|Weather data for widgets
+com.oplus.games|caution|Gaming|max|Games / Game Assistant|Game toolbox and game mode tweaks
+
+# ---------------- Updates ----------------
+com.oplus.sau|caution|Updates|max|System App Updater|Silently updates preloaded apps
+com.coloros.sau|caution|Updates|max|System App Updater (legacy)|Silently updates preloaded apps
+com.oplus.romupdate|caution|Updates|-|ROM Config Update|Cloud config pushes (feature flags / app rules)
+com.oplus.ota|expert|Updates|-|System Update|You will stop receiving OTA updates
+com.coloros.phonemanager|expert|System Services|-|Phone Manager|Security / cleanup centre
+
+# ---------------- Partner bloat (Global / OxygenOS) ----------------
+com.facebook.appmanager|safe|Partner Bloat|min,rec,max|Facebook App Manager|Preinstalled Facebook updater
+com.facebook.services|safe|Partner Bloat|min,rec,max|Facebook Services|Preinstalled Facebook services
+com.facebook.system|safe|Partner Bloat|min,rec,max|Facebook App Installer|Preinstalled Facebook installer
+com.facebook.katana|safe|Partner Bloat|max|Facebook|Preinstalled Facebook app
+com.netflix.partner.activation|safe|Partner Bloat|min,rec,max|Netflix Activation|Partner activation stub
+com.netflix.mediaclient|safe|Partner Bloat|max|Netflix|Preinstalled Netflix
+com.amazon.mShop.android.shopping|safe|Partner Bloat|max|Amazon Shopping|Preinstalled Amazon
+com.linkedin.android|safe|Partner Bloat|max|LinkedIn|Preinstalled LinkedIn
+com.booking|safe|Partner Bloat|max|Booking.com|Preinstalled Booking
+com.agoda.mobile.consumer|safe|Partner Bloat|max|Agoda|Preinstalled Agoda
+com.block.juggle|safe|Partner Bloat|max|Block Juggle|Preinstalled game
+com.einnovation.temu|safe|Partner Bloat|max|Temu|Preinstalled Temu
+
+# ---------------- Google extras ----------------
+com.google.android.feedback|safe|Google|gapps,max|Google Feedback|Crash/feedback reporter
+com.google.android.apps.tachyon|safe|Google|gapps,max|Google Meet|Video calling
+com.google.android.apps.youtube.music|safe|Google|gapps,max|YouTube Music|Music app
+com.google.android.videos|safe|Google|gapps,max|Google TV|Movies app
+com.google.android.apps.subscriptions.red|safe|Google|gapps,max|Google One|Storage subscription app
+com.google.android.apps.magazines|safe|Google|gapps,max|Google News|News app
+com.google.android.apps.podcasts|safe|Google|gapps,max|Google Podcasts|Podcasts app
+com.google.android.apps.docs|safe|Google|gapps|Google Drive|Drive app
+com.google.android.keep|safe|Google|gapps|Google Keep|Notes app
+com.google.android.apps.bard|safe|Google|gapps|Gemini|Gemini assistant app
+com.google.android.apps.googleassistant|safe|Google|gapps|Assistant|Assistant shortcut app
+com.google.ar.core|safe|Google|gapps|ARCore|AR services
+com.google.android.apps.photos|caution|Google|gapps|Google Photos|Photos backup
+com.google.android.youtube|caution|Google|gapps|YouTube|YouTube app
+com.google.android.projection.gearhead|caution|Google|-|Android Auto|Needed for Android Auto
+com.google.android.apps.wellbeing|caution|Google|-|Digital Wellbeing|Screen time and bedtime mode stop working
+
+# ---------------- AOSP extras ----------------
+com.android.egg|safe|System Extras|rec,max|Android Easter Egg|Version easter egg
+com.android.bookmarkprovider|safe|System Extras|rec,max|Bookmark Provider|Unused bookmark provider
+com.android.dreams.basic|safe|System Extras|max|Basic Daydreams|Screensaver
+com.android.dreams.phototable|safe|System Extras|max|Photo Screensaver|Screensaver
+com.android.bips|safe|System Extras|max|Default Print Service|Built-in printing
+com.android.printspooler|caution|System Extras|-|Print Spooler|All printing stops working
+com.android.wallpaper.livepicker|caution|System Extras|-|Live Wallpaper Picker|Live wallpapers can't be set
+com.android.stk|caution|System Extras|-|SIM Toolkit|Carrier SIM menus
+
+# ---------------- Added from ColorOS 16/17 device dumps ----------------
+com.nearme.instant.platform|safe|Store & Promotions|rec,max,cn|Quick Apps|Instant-app platform that pushes mini-apps and promos
+com.nearme.instant.card|safe|Store & Promotions|rec,max,cn|Quick App Cards|Promo cards for Quick Apps
+com.oppo.instant.local.service|safe|Store & Promotions|rec,max,cn|Quick Apps Service|Local service for Quick Apps
+com.oplus.logtrial|safe|Ads & Analytics|rec,max|Log Trial|Diagnostic log upload
+com.oplus.postmanservice|caution|Ads & Analytics|max|Postman Service|Diagnostics / feedback upload channel
+com.oplus.gleanerservice|caution|Ads & Analytics|max|Gleaner Service|Usage data collection
+com.oplus.qualityprotect|caution|Ads & Analytics|max|Quality Protect|Stability / quality telemetry
+com.android.adservices.api|caution|Ads & Analytics|max|Android AdServices|Privacy Sandbox ad APIs (topics, attribution)
+com.android.ondevicepersonalization.services|caution|Ads & Analytics|max|On-device Personalization|Privacy Sandbox personalization
+com.android.federatedcompute.services|caution|Ads & Analytics|max|Federated Compute|Federated learning jobs
+com.tencent.soter.soterserver|safe|Ecosystem|rec,max,cn|Tencent SOTER|Fingerprint payment for WeChat (CN)
+com.ted.number|safe|Ecosystem|max,cn|Number Identification|CN caller-ID / number tagging
+com.oplus.phonenoareainquire|safe|Ecosystem|max,cn|Number Area Lookup|CN phone number region lookup
+com.oplus.eid|safe|Ecosystem|max,cn|eID|CN electronic identity
+com.oplus.ohome|safe|Ecosystem|rec,max,cn|OHome|Smart home hub
+com.baidu.input_oppo|safe|Ecosystem|rec,max,cn|Baidu Keyboard|Preinstalled CN keyboard (kept automatically if it is your active keyboard)
+com.redteamobile.roaming|safe|Partner Bloat|rec,max|RedteaGO Roaming|Preinstalled paid roaming eSIM
+com.microsoft.appmanager|caution|Partner Bloat|max|Link to Windows|Phone Link companion; keep if you use it
+com.microsoft.deviceintegrationservice|caution|Partner Bloat|max|Microsoft Device Integration|Phone Link service
+com.microsoftsdk.crossdeviceservicebroker|caution|Partner Bloat|max|Cross Device Service|Phone Link broker
+com.oplus.aimemory|caution|AI & Breeno|ai,max|AI Memory|Stores personal context for AI features
+com.oplus.aipaper|safe|AI & Breeno|ai,max|AI Wallpaper|AI wallpaper generator
+com.aiunit.aon|caution|AI & Breeno|ai|AI Always-On|Attention / gesture detection for AI features
+com.oplus.voice.crs|caution|AI & Breeno|ai|Voice CRS|Voice recognition service
+com.oplus.themestore|caution|Customisation|-|Theme Store|Themes, icons and wallpapers stop working
+com.oplus.upgradeguide|safe|Updates|rec,max|Upgrade Guide|Post-update tutorial screens
+com.oplus.sauhelper|caution|Updates|max|SAU Helper|Helper for silent app updates
+com.oplus.cota|caution|Updates|-|Carrier OTA|Carrier customisation updates
+com.oplus.apprecover|caution|Updates|-|App Recover|Reinstalls removed preloads; keep if you want ColorOS to offer them back
+com.coloros.operationManual|safe|Tools|rec,max|User Manual|Built-in user guide
+com.coloros.systemclone|safe|Tools|max|System Cloner|Second-space / cloned system
+com.coloros.floatassistant|safe|Tools|max|Floating Ball|Assistive floating ball
+com.coloros.smartsidebar|caution|Tools|max|Smart Sidebar|Edge panel
+com.coloros.findmyphone|caution|Tools|max|Find My Phone|HeyTap device finder
+com.coloros.codebook|caution|Tools|-|Password Manager|ColorOS password vault; saved passwords become unavailable
+com.coloros.securepay|caution|Tools|max|Payment Protection|Secure payment environment
+com.oplus.travelengine|safe|Smart Services|max|Travel Engine|Trip / flight smart cards
+com.oplus.cardigitalkey|safe|Smart Services|max|Car Digital Key|Phone-as-car-key
+com.oplus.consumerIRApp|safe|Tools|max|IR Remote|Infrared remote control
+com.oplus.gtmode|safe|Gaming|max|GT Mode|Performance mode toggle app
+com.oplus.riderMode|safe|Tools|max|Rider Mode|Riding mode
+com.oneplus.brickmode|safe|Tools|max|Zen Mode|OnePlus Zen Mode
+com.oplus.phonemanagerlite|caution|System Services|max|Phone Manager Lite|Cleanup / optimisation app
+com.oplus.melody|caution|Ecosystem|-|HeyMelody|Needed for OnePlus/OPPO earbud settings
+com.oplus.customize.coreapp|expert|System Services|-|Customize Core App|OEM/carrier customisation service
+com.oplus.account|expert|Ecosystem|-|OPLUS Account|Account sign-in for cloud, themes, find-my-phone
+com.android.virtualization.terminal|safe|System Extras|max|Linux Terminal|Android 16 Linux VM terminal
+com.google.android.ims|caution|Google|-|Carrier Services|RCS / VoLTE helpers; RCS chat stops working
+com.google.android.safetycore|safe|Google|gapps,max|Android SafetyCore|On-device content classification
+com.google.android.apps.photosgo|safe|Google|gapps|Gallery Go|Lightweight photo app
+com.google.ar.lens|safe|Google|gapps|Google Lens|Lens app
+com.google.android.play.games|safe|Google|gapps,max|Google Play Games|Games hub

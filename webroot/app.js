@@ -1,111 +1,811 @@
-// Debloater WebUI (simple mode) - legacy bridge
-(function(){
-  function $(id){ return document.getElementById(id); }
-  var out = $("out");
-  var verEl = $("ver"), devEl = $("dev"), andEl = $("and"), rootEl = $("root");
+// OP Debloater WebUI v1.0.0 — by Ox1d3x3
+// Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-  function setOutput(t){ out.textContent = String(t||""); out.scrollTop = out.scrollHeight; }
-  function appendOutput(t){
-    t = String(t||"");
-    out.textContent = (out.textContent === "(ready)" ? "" : out.textContent) + t;
-    out.scrollTop = out.scrollHeight;
-  }
-  function toast(msg){
-    try{
-      if(typeof window.toast==="function") return window.toast(String(msg));
-      if(window.kernelsu && window.kernelsu.toast) return window.kernelsu.toast.call(window.kernelsu, String(msg));
-      if(typeof kernelsu==="object" && kernelsu && kernelsu.toast) return kernelsu.toast.call(kernelsu, String(msg));
-      if(window.ksu && window.ksu.toast) return window.ksu.toast.call(window.ksu, String(msg));
-      if(typeof ksu==="object" && ksu && ksu.toast) return ksu.toast.call(ksu, String(msg));
-    }catch(e){}
-  }
+const VERSION = "1.0.0";
+const MODID = "debloater_systemless_x1";
+const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
+const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+const PAGE = 80;
 
-  function getBridge(){
-    try{
-      if(window.kernelsu && window.kernelsu.exec) return window.kernelsu;
-      if(typeof kernelsu==="object" && kernelsu && kernelsu.exec) return kernelsu;
-      if(window.ksu && window.ksu.exec) return window.ksu;
-      if(typeof ksu==="object" && ksu && ksu.exec) return ksu;
-      if(window.Android && window.Android.exec){
-        return {
-          exec: function(cmd){ return window.Android.exec(cmd); },
-          toast: function(msg){ try{ return window.Android.toast && window.Android.toast(String(msg)); }catch(e){} }
-        };
-      }
-    }catch(e){}
-    return null;
-  }
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const RISK_ORDER = { expert: 0, caution: 1, safe: 2 };
+const STATUS_TEXT = { active: "active", disabled: "disabled", suspended: "paused", removed: "uninstalled", gone: "deleted · backup" };
+const METHOD_TEXT = { uninstalled: "uninstalled", disabled: "disabled", suspended: "paused" };
 
-  function execCmd(cmd, cb){
-    var b = getBridge();
-    if(!b || !b.exec) return cb({code:1, stdout:"", stderr:"KernelSU bridge not detected"});
-    var fn = b.exec;
+// ------------------------------------------------------------------ bridge
+function bridge() {
+  return globalThis.ksu || globalThis.kernelsu || null;
+}
 
-    // callback style
-    if(typeof fn === "function" && fn.length >= 3){
-      var cbName = "__deb_cb_" + Date.now() + "_" + Math.random().toString(16).slice(2);
-      window[cbName] = function(code, stdout, stderr){
-        try{ delete window[cbName]; }catch(e){}
-        cb({ code: Number(code||0), stdout: String(stdout||""), stderr: String(stderr||"") });
-      };
-      try{ fn(cmd, "{}", cbName); }catch(e){
-        try{ delete window[cbName]; }catch(_e){}
-        cb({code:1, stdout:"", stderr:String(e && e.message ? e.message : e)});
-      }
-      return;
+let cbSeq = 0;
+function exec(cmd, timeoutMs = 180000) {
+  return new Promise((resolve) => {
+    const b = bridge();
+    if (!b || typeof b.exec !== "function") return resolve({ code: 127, stdout: "", stderr: "WebUI bridge not available" });
+    const name = `__opd_cb_${Date.now()}_${cbSeq++}`;
+    let done = false;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { delete window[name]; } catch { window[name] = undefined; }
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ code: 124, stdout: "", stderr: "Timed out" }), timeoutMs);
+    window[name] = (code, stdout, stderr) =>
+      finish({ code: Number(code) || 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
+    try {
+      // async (callback) form — never the blocking single-argument form
+      b.exec(cmd, "{}", name);
+    } catch (e) {
+      finish({ code: 1, stdout: "", stderr: String(e?.message ?? e) });
     }
+  });
+}
 
-    // sync
-    try{
-      var r = fn(cmd);
-      cb({code:0, stdout:String(r||""), stderr:""});
-    }catch(e){
-      cb({code:1, stdout:"", stderr:String(e && e.message ? e.message : e)});
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const eng = (args) => exec(`sh ${ENGINE} ${args.map(q).join(" ")}`);
+
+function toast(msg, ms = 2200) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+
+// ------------------------------------------------------------------ state
+const S = {
+  info: {},
+  catalog: new Map(),
+  profiles: [],     // {id,name,desc,pkgs:Set,kind}
+  protect: { exact: new Set(), prefix: [] },
+  ops: [],
+  apps: new Map(),
+  selected: new Set(),
+  labels: {},
+  iconOK: false,
+  view: "home",
+  f: { type: "all", state: "any", known: false, sort: "name", q: "", profile: null },
+  rendered: 0,
+  list: [],
+};
+
+try { S.labels = JSON.parse(localStorage.getItem("opd.labels") || "{}") || {}; } catch { S.labels = {}; }
+function saveLabels() { try { localStorage.setItem("opd.labels", JSON.stringify(S.labels)); } catch {} }
+
+function sections(text) {
+  const out = {};
+  let cur = null;
+  for (const raw of text.split("\n")) {
+    const l = raw.replace(/\r$/, "");
+    if (l.startsWith("@")) { cur = l.slice(1).trim(); out[cur] = []; continue; }
+    if (cur && l !== "") out[cur].push(l);
+  }
+  return out;
+}
+
+function isProtected(p) {
+  if (S.protect.exact.has(p)) return true;
+  return S.protect.globs.some((re) => re.test(p));
+}
+
+function applyInit(sec) {
+  S.info = {};
+  for (const l of sec.INFO || []) {
+    const i = l.indexOf("=");
+    if (i > 0) S.info[l.slice(0, i)] = l.slice(i + 1);
+  }
+  S.protect = { exact: new Set(), globs: [] };
+  for (const l of sec.PROTECT || []) {
+    if (l.includes("*")) S.protect.globs.push(new RegExp("^" + l.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$"));
+    else S.protect.exact.add(l);
+  }
+  S.catalog = new Map();
+  for (const l of sec.CATALOG || []) {
+    const [pkg, risk, cat, profs, name, desc] = l.split("|");
+    if (!pkg) continue;
+    S.catalog.set(pkg, { pkg, risk: risk || "caution", cat: cat || "", profs: (profs || "").split(",").filter((x) => x && x !== "-"), name: name || pkg, desc: desc || "" });
+  }
+  S.profiles = [];
+  for (const l of sec.PROFILES || []) {
+    const [id, name, desc] = l.split("|");
+    const pkgs = new Set([...S.catalog.values()].filter((c) => c.profs.includes(id)).map((c) => c.pkg));
+    S.profiles.push({ id, name, desc, pkgs, kind: "builtin" });
+  }
+  for (const l of sec.CUSTOM || []) {
+    const [, id, name, list] = l.split("|");
+    S.profiles.push({ id, name, desc: "Custom profile", pkgs: new Set((list || "").split(",").filter(Boolean)), kind: "custom" });
+  }
+  S.ops = (sec.OPS || []).map((l) => { const [op, action, ok, label] = l.split("\t"); return { op, action, ok: Number(ok) || 0, label }; });
+  applyApps(sec);
+}
+
+function applyApps(sec) {
+  const all = new Set(sec.ALL || []);
+  const sys = new Set(sec.SYS || []);
+  const dis = new Set(sec.DIS || []);
+  const inst = new Set(sec.INST || []);
+  const state = new Map();
+  for (const l of sec.STATE || []) {
+    const [pkg, method, op, ts] = l.split("\t");
+    if (pkg) state.set(pkg, { method, op, ts: Number(ts) || 0 });
+  }
+  const apk = new Set(sec.APK || []);
+  const apps = new Map();
+  const add = (p, status) => {
+    const st = state.get(p);
+    apps.set(p, {
+      pkg: p, sys: sys.has(p), status, mine: !!st, method: st?.method || "",
+      cat: S.catalog.get(p) || null, prot: isProtected(p), backup: apk.has(p),
+    });
+  };
+  for (const p of all) {
+    let status = "active";
+    if (!inst.has(p)) status = "removed";
+    else if (dis.has(p)) status = "disabled";
+    else if (state.get(p)?.method === "suspended") status = "suspended";
+    add(p, status);
+  }
+  for (const p of state.keys()) if (!all.has(p)) add(p, "gone");
+  S.apps = apps;
+  for (const p of [...S.selected]) if (!apps.has(p)) S.selected.delete(p);
+}
+
+const label = (a) => S.labels[a.pkg] || a.cat?.name || a.pkg.split(".").pop();
+const isBloat = (a) => !!a.cat && a.status === "active" && !a.prot;
+const isOff = (a) => a.status !== "active";
+
+// ------------------------------------------------------------------ load
+async function boot() {
+  const bootEl = $("#boot");
+  if (!bridge()) {
+    bootEl.classList.add("err");
+    bootEl.innerHTML = `<div style="font-size:40px">🔌</div><b>No root WebUI bridge</b>
+      <div class="muted">Open OP Debloater from KernelSU, SukiSU Ultra, KSU Next or APatch.<br/>On Magisk use the WebUI X or KsuWebUI app,<br/>or run <code>su -c debloater</code> in Termux.</div>`;
+    return;
+  }
+  $("#bootMsg").textContent = "Reading packages…";
+  const ok = await reload(true);
+  if (!ok) return;
+  bootEl.hidden = true;
+  wire();
+  go(location.hash.slice(1) || "home");
+  loadLabels();
+}
+
+async function reload(first = false) {
+  const btn = $("#btnRefresh");
+  btn.classList.add("spin");
+  const r = await eng(["webinit"]);
+  btn.classList.remove("spin");
+  if (!r.stdout.includes("@INFO")) {
+    const msg = (r.stderr || r.stdout || "No output").trim().slice(0, 400);
+    if (first) {
+      const b = $("#boot");
+      b.classList.add("err");
+      b.innerHTML = `<div style="font-size:40px">⚠️</div><b>Engine did not respond</b>
+        <div class="muted">${esc(msg)}</div>
+        <div class="muted">If you just installed or updated, reboot first.<br/>Engine: <code>${esc(ENGINE)}</code></div>
+        <button class="btn primary" onclick="location.reload()">Retry</button>`;
+    } else toast("Refresh failed: " + msg.slice(0, 80));
+    return false;
+  }
+  applyInit(sections(r.stdout));
+  renderAll();
+  return true;
+}
+
+async function reloadApps() {
+  const r = await eng(["apps"]);
+  if (r.stdout.includes("@ALL")) {
+    applyApps(sections(r.stdout));
+    renderAll();
+  }
+}
+
+async function loadLabels() {
+  const b = bridge();
+  if (typeof b?.getPackagesInfo !== "function") return;
+  S.iconOK = true;
+  const need = [...S.apps.values()].filter((a) => a.status !== "gone" && !S.labels[a.pkg]).map((a) => a.pkg);
+  const take = (json) => {
+    let arr = JSON.parse(json);
+    if (!Array.isArray(arr)) arr = Object.values(arr || {});
+    for (const i of arr) if (i?.packageName && i.appLabel) S.labels[i.packageName] = String(i.appLabel);
+  };
+  for (let i = 0; i < need.length; i += 60) {
+    const chunk = need.slice(i, i + 60);
+    try { take(b.getPackagesInfo(JSON.stringify(chunk))); }
+    catch {
+      for (const p of chunk) { try { take(b.getPackagesInfo(JSON.stringify([p]))); } catch {} }
+    }
+    await sleep(0);
+  }
+  saveLabels();
+  if (S.view === "apps") renderList(true);
+}
+
+// ------------------------------------------------------------------ navigation
+function go(view) {
+  if (!["home", "apps", "profiles", "backup", "tools"].includes(view)) view = "home";
+  S.view = view;
+  for (const v of $$(".view")) v.hidden = v.dataset.view !== view;
+  for (const b of $$(".tabbar button")) b.classList.toggle("on", b.dataset.tab === view);
+  history.replaceState(null, "", "#" + view);
+  if (view === "apps") renderList(true);
+  if (view === "profiles") renderProfiles();
+  updateSelBar();
+  window.scrollTo({ top: 0 });
+}
+
+function renderAll() {
+  renderHeader();
+  renderHome();
+  renderTools();
+  if (S.view === "apps") renderList(true);
+  if (S.view === "profiles") renderProfiles();
+  updateSelBar();
+}
+
+// ------------------------------------------------------------------ header / home
+function renderHeader() {
+  const i = S.info;
+  $("#subline").textContent = `v${VERSION} · ${i.rom || "ColorOS"} · Android ${i.android || "?"}`;
+  const chip = (k, v) => (v ? `<span class="chip"><b>${esc(k)}</b>${esc(v)}</span>` : "");
+  $("#devChips").innerHTML =
+    chip("Device", i.model) + chip("ROM", i.rom) + chip("Region", i.region !== "?" ? i.region : "") +
+    chip("Android", i.android) + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
+  $("#aboutVer").textContent = "v" + VERSION;
+  $("#expDir").textContent = (i.userdir || "/sdcard/debloater") + "/exports";
+  $("#impDir").textContent = (i.userdir || "/sdcard/debloater") + "/import";
+  $("#aboutPaths").innerHTML = `Lists: <code>${esc(i.userdir || "")}</code>`;
+}
+
+function fmtWhen(op) {
+  const t = Number(op) * 1000;
+  if (!t) return "";
+  const d = (Date.now() - t) / 1000;
+  if (d < 60) return "just now";
+  if (d < 3600) return Math.floor(d / 60) + " min ago";
+  if (d < 86400) return Math.floor(d / 3600) + " h ago";
+  return new Date(t).toLocaleDateString();
+}
+
+function renderHome() {
+  const apps = [...S.apps.values()];
+  $("#stMine").textContent = apps.filter((a) => a.mine).length;
+  $("#stBloat").textContent = apps.filter(isBloat).length;
+  $("#stDis").textContent = apps.filter((a) => a.status === "disabled").length;
+  $("#stRem").textContent = apps.filter((a) => a.status === "removed").length;
+  const ops = [...S.ops].reverse().slice(0, 8);
+  $("#opsList").innerHTML = ops.length
+    ? ops.map((o) => `<div class="op"><span><span class="kind ${esc(o.action)}">${esc(o.action)}</span>${esc(o.label)} · ${o.ok}</span><span class="when">${esc(fmtWhen(o.op))}</span></div>`).join("")
+    : `<div class="muted">No activity yet.</div>`;
+  const lastRemove = [...S.ops].reverse().find((o) => o.action === "remove");
+  $("#undoHint").textContent = lastRemove ? `Last: ${lastRemove.label} (${lastRemove.ok})` : "Nothing to undo yet";
+}
+
+// ------------------------------------------------------------------ apps list
+function filtered() {
+  const f = S.f;
+  const qs = f.q.trim().toLowerCase();
+  let arr = [...S.apps.values()];
+  if (f.type === "sys") arr = arr.filter((a) => a.sys);
+  else if (f.type === "user") arr = arr.filter((a) => !a.sys);
+  switch (f.state) {
+    case "active": arr = arr.filter((a) => a.status === "active"); break;
+    case "bloat": arr = arr.filter(isBloat); break;
+    case "disabled": arr = arr.filter((a) => a.status === "disabled" || a.status === "suspended"); break;
+    case "removed": arr = arr.filter((a) => a.status === "removed" || a.status === "gone"); break;
+    case "mine": arr = arr.filter((a) => a.mine); break;
+  }
+  if (f.known) arr = arr.filter((a) => a.cat);
+  if (f.profile) arr = arr.filter((a) => f.profile.pkgs.has(a.pkg));
+  if (qs) arr = arr.filter((a) => a.pkg.toLowerCase().includes(qs) || label(a).toLowerCase().includes(qs) || (a.cat && (a.cat.cat + " " + a.cat.desc).toLowerCase().includes(qs)));
+  const byName = (a, b) => label(a).localeCompare(label(b), undefined, { sensitivity: "base" });
+  const sorters = {
+    name: byName,
+    risk: (a, b) => (RISK_ORDER[a.cat?.risk] ?? 3) - (RISK_ORDER[b.cat?.risk] ?? 3) || byName(a, b),
+    cat: (a, b) => (a.cat?.cat || "~").localeCompare(b.cat?.cat || "~") || byName(a, b),
+    state: (a, b) => a.status.localeCompare(b.status) || byName(a, b),
+  };
+  arr.sort(sorters[f.sort] || byName);
+  return arr;
+}
+
+function rowHtml(a) {
+  const nm = label(a);
+  const letter = esc(nm.charAt(0).toUpperCase());
+  const icon = S.iconOK && a.status !== "gone"
+    ? `<img loading="lazy" src="ksu://icon/${esc(a.pkg)}" alt="" onerror="this.replaceWith(document.createTextNode('${letter}'))"/>`
+    : letter;
+  let desc = a.cat?.desc || "";
+  if (a.mine) desc = `Removed by OP Debloater (${METHOD_TEXT[a.method] || a.method})` + (a.backup ? " · APK backed up" : "");
+  const statusBadge = a.prot ? `<span class="badge protected">protected</span>` : `<span class="badge ${a.status}">${STATUS_TEXT[a.status]}</span>`;
+  const risk = a.cat ? `<span class="risk ${a.cat.risk}">${a.cat.risk}</span>` : !a.sys ? `<span class="risk">user app</span>` : "";
+  return `<div class="app-row${S.selected.has(a.pkg) ? " sel" : ""}${isOff(a) ? " dim" : ""}" data-p="${esc(a.pkg)}">
+    <div class="cbx"></div><div class="ava">${icon}</div>
+    <div class="app-txt"><div class="app-name">${esc(nm)}</div><div class="app-pkg">${esc(a.pkg)}</div>${desc ? `<div class="app-desc">${esc(desc)}</div>` : ""}</div>
+    <div class="badges">${statusBadge}${risk}</div></div>`;
+}
+
+function renderList(reset) {
+  const box = $("#appList");
+  if (reset) {
+    S.list = filtered();
+    S.rendered = 0;
+    box.innerHTML = "";
+  }
+  const next = S.list.slice(S.rendered, S.rendered + PAGE);
+  if (next.length) box.insertAdjacentHTML("beforeend", next.map(rowHtml).join(""));
+  S.rendered += next.length;
+  if (!S.list.length) box.innerHTML = `<div class="empty">No apps match these filters.</div>`;
+  updateCount();
+}
+
+function updateCount() {
+  const selVis = S.list.filter((a) => S.selected.has(a.pkg)).length;
+  $("#countText").textContent = `${S.list.length} apps` + (S.selected.size ? ` · ${S.selected.size} selected${selVis !== S.selected.size ? ` (${selVis} visible)` : ""}` : "");
+  const pc = $("#profChip");
+  pc.hidden = !S.f.profile;
+  if (S.f.profile) $("#profChipText").textContent = S.f.profile.name;
+}
+
+function toggleSel(p, row) {
+  const a = S.apps.get(p);
+  if (!a) return;
+  if (a.prot && a.status === "active") { toast("Protected — OP Debloater won't remove this app"); return; }
+  if (S.selected.has(p)) S.selected.delete(p); else S.selected.add(p);
+  row?.classList.toggle("sel", S.selected.has(p));
+  updateSelBar();
+  updateCount();
+}
+
+function updateSelBar() {
+  const n = S.selected.size;
+  const bar = $("#selBar");
+  bar.hidden = n === 0 || !["apps", "profiles"].includes(S.view);
+  $("#selCount").textContent = `${n} selected`;
+  const sel = [...S.selected].map((p) => S.apps.get(p)).filter(Boolean);
+  $("#btnSelRemove").disabled = !sel.some((a) => !isOff(a) || a.status === "disabled" || a.status === "suspended");
+  $("#btnSelRestore").disabled = !sel.some(isOff);
+  const hint = $("#profSelHint");
+  hint.hidden = n === 0;
+  $("#profSelText").textContent = `${n} app(s) selected`;
+}
+
+function setProfileFilter(prof, preselect) {
+  S.f.profile = prof;
+  if (preselect) {
+    S.selected.clear();
+    for (const p of prof.pkgs) {
+      const a = S.apps.get(p);
+      if (a && !a.prot && a.status === "active") S.selected.add(p);
     }
   }
+  S.f.state = "any";
+  $("#fState").value = "any";
+  go("apps");
+}
 
-  function run(cmd, label){
-    setOutput("(running) " + label + "\n\n$ " + cmd + "\n\n");
-    execCmd(cmd, function(res){
-      var combined = "";
-      if(res.stdout) combined += String(res.stdout).replace(/\r/g,"");
-      if(res.stderr) combined += (combined ? "\n" : "") + String(res.stderr).replace(/\r/g,"");
-      combined = combined.replace(/\s+$/,"");
-      appendOutput((combined ? combined : "(no output)") + "\n");
-      if(res.code !== 0) toast("Error: " + label);
+// ------------------------------------------------------------------ profiles
+function profStats(p) {
+  const on = [...p.pkgs].map((x) => S.apps.get(x)).filter((a) => a && a.status !== "gone" && !a.prot);
+  const off = on.filter(isOff).length;
+  return { on: on.length, off, active: on.length - off, total: p.pkgs.size };
+}
+
+function renderProfiles() {
+  const box = $("#profList");
+  box.innerHTML = S.profiles.map((p, i) => {
+    const st = profStats(p);
+    const pct = st.on ? Math.round((st.off / st.on) * 100) : 0;
+    return `<div class="prof" data-i="${i}">
+      <div class="prof-h"><span class="prof-name">${esc(p.name)}</span><span class="prof-tag">${p.kind === "custom" ? "custom" : "built-in"}</span></div>
+      <div class="prof-desc">${esc(p.desc)}</div>
+      <div class="prof-meter"><i style="width:${pct}%"></i></div>
+      <div class="prof-stats">${st.on} on this phone · ${st.off} removed · ${st.active} still active${st.total > st.on ? ` · ${st.total - st.on} not present` : ""}</div>
+      <div class="btnrow">
+        <button class="btn sm" data-pa="review">Review</button>
+        <button class="btn sm primary" data-pa="apply" ${st.active ? "" : "disabled"}>Apply</button>
+        <button class="btn sm" data-pa="restore" ${st.off ? "" : "disabled"}>Restore</button>
+        ${p.kind === "custom" ? `<button class="btn sm ghost" data-pa="export">Export</button><button class="btn sm ghost" data-pa="delete">Delete</button>` : ""}
+      </div></div>`;
+  }).join("") || `<div class="empty">No profiles.</div>`;
+}
+
+async function profileAction(p, act) {
+  const st = profStats(p);
+  if (act === "review") return setProfileFilter(p, true);
+  if (act === "apply") {
+    const pkgs = [...p.pkgs].filter((x) => { const a = S.apps.get(x); return a && !a.prot && a.status === "active"; });
+    return confirmRemove(pkgs, `Apply “${p.name}”`);
+  }
+  if (act === "restore") {
+    const pkgs = [...p.pkgs].filter((x) => { const a = S.apps.get(x); return a && isOff(a); });
+    return confirmRestore(pkgs, `Restore “${p.name}”`);
+  }
+  if (act === "export") {
+    const r = await eng(["export", "--profile", p.id]);
+    return showExportResult(r);
+  }
+  if (act === "delete") {
+    modal({
+      title: `Delete “${p.name}”?`,
+      body: `<p>This deletes the profile file only. Apps stay as they are.</p>`,
+      buttons: [{ label: "Cancel" }, {
+        label: "Delete", cls: "danger", onClick: async () => {
+          await eng(["profile-delete", p.id]);
+          await reload();
+          renderProfiles();
+          toast("Profile deleted");
+        },
+      }],
     });
   }
+  void st;
+}
 
-  function debloaterCmd(args){ var cmd = ("/system/bin/debloater " + args).replace(/\s+$/,""); return 'su -c "' + cmd.replace(/"/g, '\\\"') + '"' ; }
+function saveProfileDialog(pkgs) {
+  pkgs = pkgs.filter((p) => PKG_RE.test(p));
+  if (!pkgs.length) return toast("Nothing selected");
+  const m = modal({
+    title: "Save as profile",
+    body: `<p class="muted">${pkgs.length} package(s). Saved to <code>${esc(S.info.userdir || "/sdcard/debloater")}/profiles</code> — editable as plain text.</p>
+      <input class="input" id="profName" maxlength="40" placeholder="My profile" />`,
+    buttons: [{ label: "Cancel" }, {
+      label: "Save", cls: "primary", keepOpen: true, onClick: async () => {
+        const name = $("#profName").value.trim();
+        if (!name) { toast("Enter a name"); return; }
+        const r = await eng(["profile-save", name, ...pkgs]);
+        if (!r.stdout.includes("OK")) { toast("Save failed"); return; }
+        m.close();
+        await reload();
+        toast(`Saved “${name}”`);
+      },
+    }],
+  });
+  setTimeout(() => $("#profName")?.focus(), 50);
+}
 
-  function refreshStatus(){
-    execCmd('sh -c \'for p in /data/adb/ksu/modules/debloater_systemless_x1/module.prop /data/adb/modules/debloater_systemless_x1/module.prop /data/adb/apatch/modules/debloater_systemless_x1/module.prop; do [ -f "$p" ] && grep -m1 "^version=" "$p" | cut -d= -f2- && exit 0; done; echo "unknown"\'', function(v){
-      verEl.textContent = (v.stdout || "unknown").trim();
-    });
-    execCmd('getprop ro.product.model', function(d){ devEl.textContent = (d.stdout||"unknown").trim(); });
-    execCmd('getprop ro.build.version.release', function(a){ andEl.textContent = (a.stdout||"unknown").trim(); });
-    execCmd('id -u', function(r){ rootEl.textContent = (String(r.stdout||"").trim()==="0") ? "root" : "no"; });
+// ------------------------------------------------------------------ modal
+function modal({ title, body, buttons = [{ label: "Close" }], dismissable = true }) {
+  const m = $("#modal");
+  $("#mTitle").textContent = title;
+  const b = $("#mBody");
+  if (typeof body === "string") b.innerHTML = body; else { b.innerHTML = ""; b.append(body); }
+  const foot = $("#mFoot");
+  foot.innerHTML = "";
+  const api = {
+    close() { m.hidden = true; m.onclick = null; },
+    foot,
+    body: b,
+    setButtons(btns) { foot.innerHTML = ""; btns.forEach(addBtn); },
+  };
+  function addBtn(bt) {
+    const el = document.createElement("button");
+    el.className = "btn " + (bt.cls || "");
+    el.textContent = bt.label;
+    if (bt.id) el.id = bt.id;
+    if (bt.disabled) el.disabled = true;
+    el.onclick = async () => {
+      if (!bt.keepOpen) api.close();
+      if (bt.onClick) await bt.onClick(api);
+    };
+    foot.append(el);
+  }
+  buttons.forEach(addBtn);
+  m.hidden = false;
+  m.onclick = (e) => { if (e.target === m && dismissable) api.close(); };
+  return api;
+}
+
+// ------------------------------------------------------------------ confirm + jobs
+function confirmRemove(pkgs, title = "Remove apps") {
+  const apps = pkgs.map((p) => S.apps.get(p)).filter((a) => a && !a.prot && a.status !== "removed" && a.status !== "gone");
+  if (!apps.length) return toast("Nothing to remove");
+  const expert = apps.filter((a) => a.cat?.risk === "expert");
+  const caution = apps.filter((a) => a.cat?.risk === "caution");
+  const unknownSys = apps.filter((a) => !a.cat && a.sys);
+  const mode = S.info.mode === "disable" ? "disable" : "uninstall";
+  const li = (arr) => `<ul>${arr.slice(0, 12).map((a) => `<li>${esc(label(a))} <span class="muted">${esc(a.cat?.desc || a.pkg)}</span></li>`).join("")}${arr.length > 12 ? `<li>…and ${arr.length - 12} more</li>` : ""}</ul>`;
+  const needAck = expert.length > 0 || unknownSys.length > 0;
+  const body = `
+    <p><b>${apps.length}</b> app(s) will be ${mode === "uninstall" ? "uninstalled for user 0 (falls back to disable if the ROM refuses)" : "disabled"}.
+    Everything can be restored from Home or Profiles.</p>
+    ${expert.length ? `<div class="warn expert"><b>Expert — can break features:</b>${li(expert)}</div>` : ""}
+    ${unknownSys.length ? `<div class="warn expert"><b>Unknown system apps (not in catalog):</b>${li(unknownSys)}</div>` : ""}
+    ${caution.length ? `<div class="warn caution"><b>Caution:</b>${li(caution)}</div>` : ""}
+    ${needAck ? `<label class="ack"><input type="checkbox" id="ackBox"/> I understand these may break things</label>` : ""}
+    <div class="pkglist">${apps.map((a) => `<div>${esc(a.pkg)}</div>`).join("")}</div>`;
+  const m = modal({
+    title,
+    body,
+    buttons: [{ label: "Cancel" }, {
+      label: `Remove ${apps.length}`, cls: "danger", id: "btnDoRemove", disabled: needAck,
+      onClick: () => runJob(title, ["remove", "--label", title.replace(/[“”]/g, ""), ...apps.map((a) => a.pkg)]),
+    }],
+  });
+  if (needAck) $("#ackBox").onchange = (e) => ($("#btnDoRemove").disabled = !e.target.checked);
+  return m;
+}
+
+function confirmRestore(pkgs, title = "Restore apps") {
+  const apps = pkgs.map((p) => S.apps.get(p)).filter((a) => a && isOff(a));
+  if (!apps.length) return toast("Nothing to restore");
+  modal({
+    title,
+    body: `<p><b>${apps.length}</b> app(s) will be reinstalled / enabled for user 0.</p>
+      <div class="pkglist">${apps.map((a) => `<div>${esc(a.pkg)}</div>`).join("")}</div>`,
+    buttons: [{ label: "Cancel" }, { label: `Restore ${apps.length}`, cls: "primary", onClick: () => runJob(title, ["restore", "--label", title.replace(/[“”]/g, ""), ...apps.map((a) => a.pkg)]) }],
+  });
+}
+
+async function runJob(title, args) {
+  const body = document.createElement("div");
+  body.innerHTML = `<div class="progress"><i id="pBar"></i></div>
+    <div class="pcount"><span class="ok">OK <b id="pOk">0</b></span><span class="sk">Skipped <b id="pSk">0</b></span><span class="fl">Failed <b id="pFl">0</b></span><span class="muted" id="pOf"></span></div>
+    <div class="results" id="pRes"></div>`;
+  const m = modal({ title, body, dismissable: false, buttons: [{ label: "Working…", disabled: true, keepOpen: true }] });
+
+  const start = await eng(["job", ...args]);
+  if (!/JOB \d+/.test(start.stdout)) {
+    $("#pRes").innerHTML = `<div class="warn expert">${esc(start.stdout.includes("BUSY") ? "Another operation is still running. Try again in a moment." : (start.stderr || start.stdout || "Could not start job"))}</div>`;
+    m.setButtons([{ label: "Close" }]);
+    return;
   }
 
-  $("runDefault").addEventListener("click", function(){ run(debloaterCmd("--default"), "Default Optimise"); });
-  $("runBreeno").addEventListener("click", function(){ run(debloaterCmd("--breeno"), "Breeno Disable"); });
-  $("runDns").addEventListener("click", function(){
-    var mode = $("dnsMode").value || "adguard";
-    run(debloaterCmd("--dns " + mode), "DNS Set");
+  let off = 0, total = 0, ok = 0, sk = 0, fl = 0, done = false, exitCode = 0, err = "";
+  const res = $("#pRes");
+  const t0 = Date.now();
+  while (!done && Date.now() - t0 < 15 * 60 * 1000) {
+    const s = await eng(["job-status", String(off)]);
+    let lines = s.stdout.replace(/\r/g, "").split("\n");
+    const di = lines.findIndex((l) => l.startsWith("@DONE"));
+    if (di >= 0) { done = true; exitCode = Number(lines[di].split(" ")[1]) || 0; lines = lines.slice(0, di); }
+    else lines = lines.slice(0, -1); // last line may still be in progress
+    for (const l of lines) {
+      off++;
+      const f = l.split("\t");
+      if (f[0] === "T") { total = Number(f[1]) || 0; }
+      else if (f[0] === "R") {
+        const [, pkg, r, method, msg] = f;
+        if (r === "ok") ok++; else if (r === "skip") sk++; else fl++;
+        res.insertAdjacentHTML("afterbegin", `<div class="res"><span class="r ${esc(r)}">${esc(r)}</span><span class="p">${esc(pkg)} <span class="m">${esc(method && method !== "-" ? method : "")}${msg ? " · " + esc(msg) : ""}</span></span></div>`);
+      } else if (f[0] === "E") err = f.slice(1).join(" ");
+    }
+    $("#pOk").textContent = ok; $("#pSk").textContent = sk; $("#pFl").textContent = fl;
+    const n = ok + sk + fl;
+    $("#pOf").textContent = total ? `${n}/${total}` : "";
+    $("#pBar").style.width = (total ? Math.round((n / total) * 100) : done ? 100 : 5) + "%";
+    if (!done) await sleep(350);
+  }
+  if (err) res.insertAdjacentHTML("afterbegin", `<div class="warn expert">${esc(err)}</div>`);
+  if (!done) res.insertAdjacentHTML("afterbegin", `<div class="warn caution">Still running in background. Check the log in Tools.</div>`);
+  $("#pBar").style.width = "100%";
+  m.setButtons([{ label: "Done", cls: "primary" }]);
+  S.selected.clear();
+  await reload();
+  toast(exitCode === 0 && !err ? `Done · ${ok} changed` : "Finished with errors");
+}
+
+// ------------------------------------------------------------------ export / import
+function showExportResult(r) {
+  const files = r.stdout.split("\n").filter((l) => l.startsWith("FILE ")).map((l) => l.slice(5));
+  const box = $("#exportResult");
+  if (!files.length) {
+    const msg = (r.stdout + r.stderr).replace(/^E\t/, "").trim() || "Export failed";
+    if (S.view === "backup") { box.hidden = false; box.textContent = msg; } else toast(msg);
+    return;
+  }
+  const count = (r.stdout.match(/COUNT (\d+)/) || [])[1];
+  const html = `Exported ${count || ""} package(s):<br/>${files.map((f) => `<code>${esc(f)}</code>`).join("<br/>")}`;
+  if (S.view === "backup") { box.hidden = false; box.innerHTML = html; }
+  else modal({ title: "Exported", body: `<p>${html}</p>` });
+  toast("Exported");
+}
+
+function parseText(text) {
+  const found = new Set();
+  const addAll = (arr) => arr.forEach((x) => {
+    const p = typeof x === "string" ? x : (x?.pkg || x?.package || x?.packageName || x?.name);
+    if (typeof p === "string" && PKG_RE.test(p.trim())) found.add(p.trim());
+  });
+  const t = text.trim();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const j = JSON.parse(t);
+      if (Array.isArray(j)) addAll(j);
+      else if (Array.isArray(j.packages)) addAll(j.packages);
+      else if (Array.isArray(j.apps)) addAll(j.apps);
+      if (found.size) return [...found];
+    } catch {}
+  }
+  for (let line of t.split(/\r?\n/)) {
+    line = line.replace(/#.*$/, "").trim().replace(/^package:/, "");
+    const tok = line.split(/[\s,;|]+/)[0]?.replace(/["']/g, "");
+    if (tok && PKG_RE.test(tok)) found.add(tok);
+  }
+  return [...found];
+}
+
+function showImportPreview(pkgs, name) {
+  if (!pkgs.length) return toast("No package names found");
+  const present = pkgs.filter((p) => S.apps.has(p) && !S.apps.get(p).prot);
+  const prof = { id: "import", name: `Import: ${name}`, desc: "", pkgs: new Set(pkgs), kind: "import" };
+  modal({
+    title: `Import “${name}”`,
+    body: `<p><b>${pkgs.length}</b> package(s) found · <b>${present.length}</b> on this phone${pkgs.length - present.length ? ` · ${pkgs.length - present.length} missing or protected (ignored)` : ""}.</p>
+      <div class="pkglist">${pkgs.map((p) => `<div class="${present.includes(p) ? "" : "miss"}">${esc(p)}</div>`).join("")}</div>`,
+    buttons: [
+      { label: "Save as profile", onClick: () => saveProfileDialog(pkgs) },
+      { label: "Review in Apps", onClick: () => setProfileFilter(prof, true) },
+      { label: "Remove now", cls: "danger", onClick: () => confirmRemove(present, `Import ${name}`) },
+    ],
+  });
+}
+
+async function scanImports() {
+  const box = $("#importFiles");
+  box.innerHTML = `<div class="muted">Scanning…</div>`;
+  const r = await eng(["scan-imports"]);
+  const rows = r.stdout.split("\n").filter((l) => l.startsWith("F|")).map((l) => { const [, path, size, mtime, count] = l.split("|"); return { path, size: +size, mtime: +mtime, count: +count }; });
+  rows.sort((a, b) => b.mtime - a.mtime);
+  box.innerHTML = rows.length
+    ? rows.map((f, i) => `<button class="file-row" data-i="${i}"><span><div class="fn">${esc(f.path.split("/").pop())}</div><div class="fm">${esc(f.path.replace(/\/[^/]*$/, ""))} · ${new Date(f.mtime * 1000).toLocaleString()}</div></span><span class="badge">${f.count} pkgs</span></button>`).join("")
+    : `<div class="muted">No list files found. Put .json / .list / .txt files in the import folder or Download.</div>`;
+  box.onclick = async (e) => {
+    const b = e.target.closest(".file-row");
+    if (!b) return;
+    const f = rows[+b.dataset.i];
+    const p = await eng(["parse", f.path]);
+    showImportPreview(p.stdout.split("\n").map((x) => x.trim()).filter((x) => PKG_RE.test(x)), f.path.split("/").pop());
+  };
+}
+
+// ------------------------------------------------------------------ tools
+function renderTools() {
+  const i = S.info;
+  for (const r of $$('input[name="mode"]')) r.checked = r.value === (i.mode || "uninstall");
+  for (const c of $$("[data-conf]")) c.checked = i[c.dataset.conf] === "1";
+  const host = i.dns_host && i.dns_host !== "null" ? i.dns_host : "";
+  const mode = !i.dns_mode || i.dns_mode === "null" || i.dns_mode === "opportunistic" ? "Automatic" : i.dns_mode === "off" ? "Off" : host;
+  $("#dnsNow").textContent = `Current: ${mode}`;
+}
+
+// ------------------------------------------------------------------ wiring
+function wire() {
+  $("#tabbar").onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) go(b.dataset.tab); };
+  $("#btnRefresh").onclick = () => reload().then((ok) => ok && toast("Refreshed"));
+
+  // home
+  $$(".stat[data-goto]").forEach((b) => (b.onclick = () => {
+    S.f.state = b.dataset.filter; $("#fState").value = S.f.state; S.f.profile = null; go("apps");
+  }));
+  $$(".qa-btn").forEach((b) => (b.onclick = () => {
+    const a = b.dataset.action;
+    if (a === "review-rec") {
+      const p = S.profiles.find((x) => x.id === "rec");
+      if (p) { setProfileFilter(p, true); toast("Review the selection, then tap Remove"); }
+    } else if (a === "reapply") runJob("Re-apply after OTA", ["reapply"]);
+    else if (a === "undo") {
+      const last = [...S.ops].reverse().find((o) => o.action === "remove");
+      if (!last) return toast("Nothing to undo");
+      modal({ title: "Undo last removal?", body: `<p>Restores apps from “${esc(last.label)}”.</p>`, buttons: [{ label: "Cancel" }, { label: "Undo", cls: "primary", onClick: () => runJob("Undo", ["undo"]) }] });
+    } else if (a === "restore-all") {
+      const mine = [...S.apps.values()].filter((x) => x.mine).map((x) => x.pkg);
+      if (!mine.length) return toast("Nothing to restore");
+      modal({ title: "Restore everything?", body: `<p>All <b>${mine.length}</b> apps removed by OP Debloater will be reinstalled / enabled.</p>`, buttons: [{ label: "Cancel" }, { label: "Restore all", cls: "primary", onClick: () => runJob("Restore everything", ["restore", "--all", "--label", "Restore all"]) }] });
+    }
+  }));
+
+  // apps filters
+  let qT;
+  $("#q").oninput = (e) => { clearTimeout(qT); qT = setTimeout(() => { S.f.q = e.target.value; renderList(true); }, 120); };
+  $("#segType").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    $$("#segType button").forEach((x) => x.classList.toggle("on", x === b));
+    S.f.type = b.dataset.v; renderList(true);
+  };
+  $("#fState").onchange = (e) => { S.f.state = e.target.value; renderList(true); };
+  $("#fKnown").onchange = (e) => { S.f.known = e.target.checked; renderList(true); };
+  $("#fSort").onchange = (e) => { S.f.sort = e.target.value; renderList(true); };
+  $("#profChipX").onclick = () => { S.f.profile = null; renderList(true); };
+  $("#selVisible").onclick = () => {
+    for (const a of S.list) if (!a.prot || a.status !== "active") S.selected.add(a.pkg);
+    renderList(true); updateSelBar();
+  };
+  $("#selClear").onclick = () => { S.selected.clear(); renderList(true); updateSelBar(); };
+  $("#appList").onclick = (e) => { const row = e.target.closest(".app-row"); if (row) toggleSel(row.dataset.p, row); };
+
+  const io = new IntersectionObserver((ents) => {
+    if (ents.some((x) => x.isIntersecting) && S.view === "apps" && S.rendered < S.list.length) renderList(false);
+  }, { rootMargin: "600px" });
+  io.observe($("#listSentinel"));
+
+  // selection bar
+  $("#btnSelRemove").onclick = () => confirmRemove([...S.selected]);
+  $("#btnSelRestore").onclick = () => confirmRestore([...S.selected]);
+  $("#btnSelMore").onclick = () => modal({
+    title: `${S.selected.size} selected`,
+    body: `<p class="muted">More actions for the current selection.</p>`,
+    buttons: [
+      { label: "Clear selection", onClick: () => { S.selected.clear(); renderList(true); updateSelBar(); } },
+      { label: "Export", onClick: async () => showExportResult(await eng(["export", "--label", "selection", ...S.selected])) },
+      { label: "Save as profile", cls: "primary", onClick: () => saveProfileDialog([...S.selected]) },
+    ],
   });
 
-  $("clearOut").addEventListener("click", function(){ setOutput("(ready)"); });
-  $("copyOut").addEventListener("click", function(){
-    try{
-      var ta = document.createElement("textarea");
-      ta.value = out.textContent || "";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      toast("Copied");
-    }catch(e){ toast("Copy failed"); }
-  });
+  // profiles
+  $("#profList").onclick = (e) => {
+    const b = e.target.closest("[data-pa]"); if (!b) return;
+    const p = S.profiles[+b.closest(".prof").dataset.i];
+    if (p) profileAction(p, b.dataset.pa);
+  };
+  $("#btnSaveProfile").onclick = () => saveProfileDialog([...S.selected]);
 
-  refreshStatus();
-})();
+  // backup
+  $("#btnExportMine").onclick = async () => showExportResult(await eng(["export"]));
+  $("#btnExportSel").onclick = async () => {
+    if (!S.selected.size) return toast("Select apps in the Apps tab first");
+    showExportResult(await eng(["export", "--label", "selection", ...S.selected]));
+  };
+  $("#btnScan").onclick = scanImports;
+  $("#filePick").onchange = (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => showImportPreview(parseText(String(rd.result || "")), f.name);
+    rd.onerror = () => toast("Could not read file");
+    rd.readAsText(f);
+    e.target.value = "";
+  };
+  $("#btnParsePaste").onclick = () => showImportPreview(parseText($("#pasteBox").value), "pasted list");
+
+  // tools
+  $$('input[name="mode"]').forEach((r) => (r.onchange = async () => {
+    const res = await eng(["config", "set", "mode", r.value]);
+    if (res.stdout.includes("OK")) { S.info.mode = r.value; renderHeader(); toast("Mode: " + (r.value === "disable" ? "disable only" : "uninstall → disable")); }
+    else toast("Could not save setting");
+  }));
+  $$("[data-conf]").forEach((c) => (c.onchange = async () => {
+    const res = await eng(["config", "set", c.dataset.conf, c.checked ? "1" : "0"]);
+    if (res.stdout.includes("OK")) { S.info[c.dataset.conf] = c.checked ? "1" : "0"; toast("Saved"); }
+    else { c.checked = !c.checked; toast("Could not save setting"); }
+  }));
+  $("#dnsSel").onchange = (e) => ($("#dnsCustom").hidden = e.target.value !== "custom");
+  $("#btnDns").onclick = async () => {
+    let v = $("#dnsSel").value;
+    if (v === "custom") {
+      v = $("#dnsCustom").value.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}$/.test(v)) return toast("Enter a valid DNS hostname");
+    }
+    const r = await eng(["dns", v]);
+    toast((r.stdout || r.stderr).replace(/^E\t/, "").trim() || "Done");
+    const g = await eng(["dns", "get"]);
+    const mm = g.stdout.match(/mode=(.*)/), hh = g.stdout.match(/host=(.*)/);
+    S.info.dns_mode = mm?.[1]?.trim(); S.info.dns_host = hh?.[1]?.trim();
+    renderTools();
+  };
+  $("#btnLog").onclick = async () => {
+    const r = await eng(["log", "300"]);
+    const box = $("#logBox");
+    box.hidden = false;
+    box.textContent = r.stdout.trim() || "(log is empty)";
+    box.scrollTop = box.scrollHeight;
+  };
+  $("#btnCopyLog").onclick = async () => {
+    const r = await eng(["log", "300"]);
+    try { await navigator.clipboard.writeText(r.stdout); toast("Copied"); }
+    catch {
+      const ta = document.createElement("textarea"); ta.value = r.stdout; document.body.append(ta); ta.select();
+      try { document.execCommand("copy"); toast("Copied"); } catch { toast("Copy failed"); }
+      ta.remove();
+    }
+  };
+}
+
+boot();

@@ -1,4 +1,38 @@
-# Changelog – Debloater (Oppo/ColorOS CN) by Ox1d3x3
+# Changelog – OP Debloater (ColorOS / OxygenOS) by Ox1d3x3
+
+## v1.0.0 🚀 – Full rewrite for ColorOS / OxygenOS 15–17
+
+### New
+- **New WebUI** with Home, Apps, Profiles, Backup and Tools tabs.
+  - App manager: search, System/User and state filters, risk badges, multi-select, "select visible".
+  - Live job progress, with per-app results.
+  - App names and icons on KernelSU-family managers that provide the package-info API.
+- **Uninstall for user 0 with automatic fallback.** If the ROM refuses an uninstall, the app is disabled; if that is refused too, it is suspended. A *Disable only* mode is also available.
+- **APK backup** of non-system apps before uninstalling, so they can be restored.
+- **Profiles:** Minimal, Recommended, Aggressive, Breeno / AI, CN Ecosystem, Google Extras, plus custom profiles saved from any selection.
+- **Export / Import:** JSON + `.list` export, and import from JSON, `.list`, `pm list` output, pasted text or the file picker.
+- **Undo last removal**, **Restore everything**, and **Re-apply after OTA** (manual, or automatic on boot).
+- **Boot-loop guard:** 3 unfinished boots in a row restore everything automatically.
+- **Restore on module uninstall** (on by default).
+- **Protected list:** core system, OPLUS core, GMS, root managers, plus your current launcher and keyboard.
+- **New package catalog** (~180 entries) with risk levels, covering CN and Global/OxygenOS, and checked against a real ColorOS 16/17 device dump (Quick Apps, AI Memory, AI Wallpaper, Tencent SOTER, OHome, Baidu keyboard, Privacy Sandbox services and more).
+- **Magisk support:** a proper installer and the Action button (re-applies your removals).
+- **More DNS presets:** Mullvad, Cloudflare, Quad9, NextDNS and custom hosts.
+
+### Fixed
+- The terminal launcher passed a literal `$@` instead of your arguments. It has been rewritten.
+- `update-binary` was a stub (`exit 0`). It is now the standard Magisk module installer.
+- Package lists had drifted apart across 4 copies (for example `com.oppo.ads` vs `com.opos.ads`). There is now one catalog.
+- "Failed transaction" errors from `cmd package` output: output is now piped, and stdin is closed for read loops.
+- The WebUI used the blocking `exec` and `dumpsys` per app, which caused freezes. Both are replaced with async exec and one-call package listing.
+- `disabled.list` only ever grew. Real state is now tracked in `/data/adb/op-debloat/state.tsv`.
+
+### Removed
+- Old template files (`config.sh`, `common/`), the unused 32-bit `aapt`, and old WebUI builds.
+
+### Migration
+- v0.x `disabled.list` is imported into the new state, so those apps can still be restored. v0.x `disable.list` becomes a custom profile.
+
 
 ## v0.9.4 🚀 - Added Webui for Quick optimisation from root manager
 

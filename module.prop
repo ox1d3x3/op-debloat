@@ -1,7 +1,7 @@
 id=debloater_systemless_x1
-name=Debloater - Oppo/ColorOS (CN) by Ox1d3x3
-version=0.9.4
-versionCode=904
+name=OP Debloater - ColorOS / OxygenOS
+version=v1.0.0
+versionCode=1000
 author=Ox1d3x3
-description=Simple WebUI (Default Optimise, Breeno Disable, DNS) + Full Restore (re-enable Default Optimise + Breeno suite). Optional install-time optimise prompt. For advanced lists/restore use Termux terminal.
+description=Systemless debloater for OnePlus / OPPO / realme (ColorOS & OxygenOS 15-17). WebUI with app picker, profiles, export/import, one-tap undo and boot-loop guard. Uninstalls for user 0 with automatic fallback to disable.
 updateJson=https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/update.json

@@ -1,226 +1,85 @@
 <p align="center">
-  <!-- Put your logo in the repo at: assets/logo.png -->
-  <img src="assets/logo.png" alt="Debloater by X1" width="460" />
+  <img src="assets/logo.png" alt="OP Debloater" width="420" />
 </p>
 
-<h1 align="center">Debloater by X1</h1>
+<h1 align="center">OP Debloater</h1>
 
 <p align="center">
-  Systemless debloater module for <b>Oppo / OnePlus / Realme</b> devices running <b>ColorOS CN</b>.<br/>
-  <sub>Disable CN bloat + Breeno/AI, keep it OTA-friendly, and restore easily.</sub>
+  Systemless debloater for <b>OnePlus / OPPO / realme</b> on <b>ColorOS & OxygenOS 15 – 17</b> (CN + Global).<br/>
+  <sub>Pick apps, apply profiles, export/import lists, undo anything.</sub>
 </p>
 
 <p align="center">
-  <img alt="Android" src="https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge" />
-  <img alt="Root" src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU-111111?style=for-the-badge" />
-  <img alt="ROM" src="https://img.shields.io/badge/ROM-ColorOS%20CN-2D6BFF?style=for-the-badge" />
-  <img alt="Mode" src="https://img.shields.io/badge/Mode-Systemless-111111?style=for-the-badge" />
+  <img alt="Android" src="https://img.shields.io/badge/Android-15%E2%80%9317-3DDC84?style=for-the-badge" />
+  <img alt="Root" src="https://img.shields.io/badge/Root-SukiSU%20%7C%20KSU%20Next%20%7C%20KernelSU%20%7C%20Magisk%20%7C%20APatch-111111?style=for-the-badge" />
+  <img alt="ROM" src="https://img.shields.io/badge/ROM-ColorOS%20%7C%20OxygenOS-2D6BFF?style=for-the-badge" />
   <img alt="Downloads" src="https://img.shields.io/github/downloads/ox1d3x3/op-debloat/total?style=for-the-badge" />
 </p>
-
-<p align="center">
-  <a href="https://github.com/ox1d3x3/op-debloat/releases">Releases</a> •
-  <a href="#features">Features</a> •
-  <a href="#requirements">Requirements</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#webui-kernelsu">WebUI (KernelSU)</a> •
-  <a href="#first-run--folder-layout">Folder Layout</a> •
-  <a href="#logging--troubleshooting">Troubleshooting</a> •
-  <a href="#changelog">Changelog</a> •
-  <a href="#disclaimer">Disclaimer</a>
-</p>
-
----
-
-## About
-
-Systemless debloater module for **Oppo / OnePlus / Realme** devices running **ColorOS CN** (tested on ColorOS 16 CN, Android 16) with root via **Magisk** or **KernelSU**.
-
-The module disables common CN bloat, ads, and Breeno/AI components using `pm disable` and `cmd package suspend`, while keeping everything **OTA-safe** by not modifying `/system` directly. All configuration lives under:
-
-```text
-/sdcard/debloater
-```
-
-You control behaviour via simple text profiles (`*.list`) and a TUI-style shell menu.
 
 ---
 
 ## Features
 
-- ✅ **Systemless**
-  - Installed as a Magisk / KernelSU module.
-  - Only drops a `debloater` binary into `system/bin` via overlay.
-  - Uses `pm disable/enable` and `cmd package suspend/unsuspend` (no direct `/system` patching).
+- **WebUI app manager.** Every system and user app with search, System/User filter, state filter (active / bloat / disabled / uninstalled / removed by me), risk badges, multi-select and "select visible".
+- **Uninstall first, disable as fallback.** Each app is uninstalled for user 0 (`pm uninstall -k --user 0`). If the ROM refuses, it is disabled; if that is refused too, it is suspended. You can switch to *Disable only* in Tools.
+- **Everything is reversible.**
+  - System apps come back with `install-existing`.
+  - Non-system apps get an **APK backup** before they are uninstalled, so they can be reinstalled later.
+- **Profiles.** Built-in *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem* and *Google Extras*, plus your own profiles saved from any selection.
+- **Export / Import.**
+  - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
+  - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
+- **One-tap undo.** Restores the last batch. *Restore everything* brings back every app OP Debloater removed.
+- **Re-apply after OTA.** Removes tracked apps again if an update brought them back. Can run automatically on boot.
+- **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
+- **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
+- **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
+- **Private DNS presets.** AdGuard, AdGuard Family, Mullvad, Cloudflare, Quad9, NextDNS or a custom host.
+- **Fast.** A single `cmd package` call per step. Package state is read once per batch. Jobs run in the background with live progress.
 
-- 🎯 **Default Optimise Apps**
-  - Curated set of **CN ads, store, browser, media, and ecosystem apps**.
-  - Applied via option **1 – Default Optimise apps**.
+## Install
 
-- 🧠 **Force Breeno Disable**
-  - Disables core **Breeno/AI** components (speech assist, AI unit, widgets, deepthinker, etc.).
-  - Applied via option **3 – Force Breeno Disable**.
+1. Flash the zip in **SukiSU Ultra / KernelSU Next / KernelSU / APatch / Magisk**, then reboot.
+2. Open the module's **WebUI**.
+   - **Magisk** has no built-in WebUI. Use the **WebUI X** or **KsuWebUI** app, or the module's **Action** button. The Action button re-applies your removals.
+3. Terminal: `su -c debloater`.
 
-- 🌐 **DNS Set (Private DNS helper)**
-  - Quick Private DNS presets (fast + reliable).
+## Removal methods
 
-- ♻️ **Safe full restore**
-  - `disabled.list` keeps track of packages that **this module actually disabled**.
-  - Full restore option can re-enable everything from that log (with fallback to `disable.list` if empty).
+| Mode | What happens | Restore |
+|---|---|---|
+| Uninstall → disable (default) | `uninstall -k --user 0` → `disable-user` → `suspend` | `install-existing` / APK backup, `enable`, `unsuspend` |
+| Disable only | `disable-user` → `suspend` | `enable`, `unsuspend` |
 
-- 📂 **Profile-based debloat / restore**
-  - Uses `.list` files in `/sdcard/debloater`:
-    - `disable.list`, `cn_ecosystem.list`, `breeno_minimal.list`, `disabled.list`, `enabled.list`, `coloros16_reference.list`, `CN_bloat-list.list`.
-  - Profiles are auto-created on first run and fully user-editable.
-
-- 🪵 **Debug logging**
-  - Detailed log at:
-    - `debloater_debug.log` in `/sdcard/debloater`
-  - Logs profile processing, pm/cmd calls, return codes, and statuses.
-
----
-
-## Requirements
-
-- Rooted device with:
-  - **Magisk** or **KernelSU** (APatch should also work if it exposes `/system/bin` in a similar way).
-- **ColorOS CN ROM** (tested on ColorOS 16 CN; should be fine on closely related ColorOS-based builds, but YMMV).
-- A root-capable shell, e.g.:
-  - Termux (F-Droid recommended) or any other terminal app.
-
-> ⚠️ **Warning:** Debloating system apps always carries some risk. While this module tries to be conservative and reversible, you are responsible for your own device. Always keep backups and know how to recover (fastboot / recovery / full OTA).
-
----
-
-## Installation
-
-1. Download the latest release ZIP from **GitHub Releases**.
-2. Flash it in **Magisk** or **KernelSU**:
-   - Modules → Install from storage
-3. Reboot.
-4. Open **Termux** (or any terminal) and run:
-
-```sh
-su
-debloater
-```
-
-This launches the interactive menu.
-
----
-
-## WebUI (KernelSU)
-
-KernelSU users can open:
-
-**KernelSU → Modules → Debloater → WebUI**
-
-The WebUI is intentionally **simple and stable**.
-
-If you want more customisation, profiles, or deeper restore logic, use **Termux (terminal mode)**.
-
----
-
-## First Run & Folder Layout
-
-On first run, the script ensures:
+## Terminal
 
 ```text
-/sdcard/debloater/
-  disable.list
-  cn_ecosystem.list
-  breeno_minimal.list
-  coloros16_reference.list
-  enabled.list
-  disabled.list
-  CN_bloat-list.list
-  debloater_debug.log        (created after actual use)
+debloater                       interactive menu
+debloater apply rec             apply a profile (min rec max ai cn gapps custom:<name>)
+debloater remove pkg1 pkg2      remove packages (or -f file.json / --profile id)
+debloater restore --all         restore everything OP Debloater removed
+debloater undo                  undo the last removal
+debloater reapply               re-remove apps that came back after an OTA
+debloater export                export removed list
+debloater dns adguard           Private DNS preset (or off / <host>)
+debloater config set mode disable
 ```
 
-### Profile overview
-
-- `disable.list`
-  - Default “safe-ish” disable profile for ColorOS 16 CN.
-
-- `cn_ecosystem.list`
-  - Extended ecosystem profile (user editable).
-
-- `breeno_minimal.list`
-  - Minimal Breeno / AI reference list.
-
-- `coloros16_reference.list`
-  - Documentation-only reference file.
-
-- `disabled.list`
-  - Dynamic log of packages that **this module actually disabled**.
-
-- `enabled.list`
-  - Dynamic log of packages that were successfully re-enabled via this module.
-
-- `CN_bloat-list.list`
-  - Categorised reference list of CN bloat, intended as a master reference.
-
----
-
-## Main Menu & Options
-
-After `su` → `debloater`, you’ll see:
+## Files
 
 ```text
-Main menu
----------
-  1. Default Optimise apps (Default selected apps)
-  2. Disable Packages (Manual using disable or disabled list)
-  3. Force Breeno Disable (Disable all Breeno AI packages)
-  4. Restore Packages (Manual restore from enable or enabled list)
-  5. Full Restore (Use disabled list / default optimised apps to restore)
-  6. List All installed Packages
-  7. List all disabled packages
-  8. Check updates
-  0. Exit
+/data/adb/op-debloat/          state.tsv (what was removed and how), apk/ backups, logs/, config
+/sdcard/debloater/profiles/    your custom profiles (plain text, one package per line)
+/sdcard/debloater/exports/     exports (JSON + .list)
+/sdcard/debloater/import/      drop lists here to import
 ```
 
----
+Upgrading from v0.x? Your old `disabled.list` is migrated automatically, so those apps can still be restored. Your old `disable.list` becomes the custom profile *My v0.x disable list*.
 
-## Customising Profiles
+## Catalog
 
-Edit `.list` files in `/sdcard/debloater` with any text editor.
-
-Rules:
-- One package per line
-- `#` comments are ignored
-- Blank lines are ignored
-
-Example:
-```text
-# Example extra package
-com.example.cn.socialapp
-```
-
----
-
-## Logging & Troubleshooting
-
-Debug log:
-```text
-/sdcard/debloater/debloater_debug.log
-```
-
-If something behaves strangely, reproduce it then check the log for the package name + return codes.
-
----
-
-## OTA Behaviour
-
-- The module itself is **systemless**, and survives OTAs as long as your root solution does.
-- However, **ColorOS may re-enable some apps** after OTAs or major updates.
-- If that happens, re-run:
-  - Default Optimise
-  - Force Breeno Disable
-
----
+`data/catalog.tsv` holds one line per package: `package|risk|category|profiles|name|description`. Risk is `safe`, `caution` or `expert`. PRs with ColorOS / OxygenOS 17 package findings are welcome.
 
 ## Disclaimer
 
-This tool is provided “as is”, without warranty. Debloating always has risk.
-You are responsible for what you disable. Always keep a recovery path (OTA package / fastboot / backups).
+Provided as is. Removing system apps can break features. Everything here is reversible, but always keep a way to recover your phone (full OTA, fastboot or a backup).
