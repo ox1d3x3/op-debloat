@@ -1,5 +1,14 @@
 # Changelog – OP Debloater (ColorOS / OxygenOS) by Ox1d3x3
 
+## v1.1.1 - OTA update fix
+
+### Fixed
+- **Module updates from the root manager failed with "Download failed".**
+  - KernelSU-based managers (KernelSU, SukiSU, BakaSU, KSU Next) save the update as `<module name>-<version>.zip`.
+  - The old name `OP Debloater - ColorOS / OxygenOS` contained a `/`, which the manager treats as a folder, so the file could not be saved.
+  - The module is now named `OP Debloater - ColorOS and OxygenOS`.
+- If you are on v1.0.0 or v1.1.0, flash this zip once by hand. In-app updates work from v1.1.1 onward.
+
 ## v1.1.0 - COS GLO catalog and No Sleep
 
 ### New
