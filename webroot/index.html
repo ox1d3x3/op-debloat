@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1110" />
+  <link rel="stylesheet" href="style.css?v=1120" />
 </head>
 <body>
   <div class="app" id="app">
@@ -162,6 +162,10 @@
           </div>
           <label class="setting"><span><b>Stay awake while charging</b><small>At bedtime, Optimised apps keep running if the phone is on the charger</small></span>
             <span class="switch"><input type="checkbox" data-ns="ns_charge" /><i></i></span></label>
+          <div class="setting"><span><b>Open apps that can't start in the background</b><small>Some apps (e.g. YouTube) can only be started by opening them. The watcher opens them and returns to the home screen.</small></span>
+            <select id="nsLaunch" class="sel sm">
+              <option value="1">Screen off</option><option value="2">Any time</option><option value="0">Never</option>
+            </select></div>
           <div class="setting"><span><b>Low battery pause</b><small>Optimised apps sleep below this level (unless charging)</small></span>
             <select id="nsLowbat" class="sel sm">
               <option value="0">Off</option><option value="10">10%</option><option value="15">15%</option>
@@ -174,7 +178,8 @@
           <ul>
             <li><b>Optimised</b>: awake during the day window, released at bedtime so the phone can deep-sleep. Aggressive apps stay awake 24/7.</li>
             <li>While awake, each app is exempt from battery optimisation and Doze, may run in the background, and is kept in the active standby bucket.</li>
-            <li>A light watcher checks every 30–60 s: it thaws the app if the system freezes it and restarts it if ColorOS kills it.</li>
+            <li>A light watcher checks every minute (30 s with Aggressive apps): if an app isn't running it starts it, and if the system freezes it, it thaws it. At bedtime the watcher leaves Optimised apps alone.</li>
+            <li>Starting is smart: first silently (no screen), and only if an app can't be started that way is it opened briefly. By default this happens only while the screen is off, so it never interrupts you.</li>
             <li>Removing an app (or the module) restores its original battery settings exactly.</li>
             <li>Tip: in ColorOS, also set the app's <b>Battery usage</b> to <i>Allow background activity</i>. Use the settings button next to each app.</li>
           </ul>
@@ -297,6 +302,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1110"></script>
+  <script type="module" src="app.js?v=1120"></script>
 </body>
 </html>

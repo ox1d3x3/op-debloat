@@ -6,7 +6,8 @@
 #   - battery optimisation off   (deviceidle user whitelist -> Doze exemption)
 #   - background running allowed (appops RUN_ANY_IN_BACKGROUND / RUN_IN_BACKGROUND = allow)
 #   - app standby bucket kept "active", app marked not-inactive, hibernation off
-#   - watcher: thaws the app if the system freezes it, revives it if it gets killed
+#   - watcher (every 60 s, 30 s with Aggressive apps): thaws the app if the system freezes it,
+#     and starts it if it is not running ("smart start", see start_app)
 #   - aggressive only: lowers the process oom score so low-memory kills hit it last
 # Modes:
 #   opt (Optimised)  : awake during the day window (default 07:00-22:00); at bedtime the
@@ -99,6 +100,7 @@ NS_START="$(conf_get ns_start 0700)"     # day (awake) window start
 NS_END="$(conf_get ns_end 2200)"         # bedtime start
 NS_CHARGE="$(conf_get ns_charge 1)"      # keep optimised apps awake at night while charging
 NS_LOWBAT="$(conf_get ns_lowbat 15)"     # pause optimised apps below this % (0 = never)
+NS_LAUNCH="$(conf_get ns_launch 1)"      # open apps with no silent start: 0 never, 1 screen off, 2 any time
 
 now_hhmm() { printf '%s' "${OPD_NOW:-$(date +%H%M)}"; }
 
@@ -207,10 +209,89 @@ stamp_age() {  # file -> seconds since stamp (large if missing)
   echo $(( $(now_epoch) - t ))
 }
 
-revive() {  # pkg
+# ------------------------------------------------------------------ smart start
+# Escalates from invisible to visible methods:
+#   1. provider : touch one of the app's content providers -> Android starts the
+#                 process in the background, no UI (works for most modern apps)
+#   2. boot     : BOOT_COMPLETED broadcast (apps that start themselves at boot)
+#   3. launch   : open the app's launcher activity and go back to the home screen.
+#                 Only when the screen is off (ns_launch=1, default) or always (2).
+# Apps that never start silently are remembered (.nl) so the quiet methods are not
+# retried every minute; that memory is refreshed once a day.
+
+tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
+
+discover() {  # pkg: cache provider authorities + launcher activity (24 h)
+  [ -f "$NSD/$1.d" ] && [ "$(stamp_age "$NSD/$1.d")" -lt 86400 ] && return 0
+  rm -f "$NSD/$1.nl" "$NSD/$1.f"
+  dumpsys package "$1" </dev/null 2>/dev/null | cat \
+    | sed -n '/ContentProvider Authorities:/,/^[A-Za-z]/p' \
+    | sed -n 's/^ *\[\([^];]*\)[^]]*\]:.*/\1/p' | sort -u >"$NSD/$1.auth.all"
+  # lightweight init providers first
+  { grep -E 'androidx-startup|firebaseinitprovider|startup' "$NSD/$1.auth.all"
+    grep -vE 'androidx-startup|firebaseinitprovider|startup' "$NSD/$1.auth.all"; } | head -n 3 >"$NSD/$1.auth"
+  rm -f "$NSD/$1.auth.all"
+  c package resolve-activity --brief --user "$UIDN" -a android.intent.action.MAIN \
+    -c android.intent.category.LAUNCHER "$1" | tail -n 1 | grep "^$(re_esc "$1")/" >"$NSD/$1.act"
+  date +%s >"$NSD/$1.d"
+}
+
+is_running() { ps_snapshot; [ -n "$(pids_of "$1")" ]; }
+
+screen_on() {
+  case "${OPD_SCREEN:-}" in on) return 0 ;; off) return 1 ;; esac
+  dumpsys power </dev/null 2>/dev/null | cat | grep -m 1 'mWakefulness=' | grep -q 'Awake'
+}
+
+try_silent() {  # pkg -> 0 if started
+  for a in $(cat "$NSD/$1.auth" 2>/dev/null); do
+    tmo 10 content query --uri "content://$a/opd_ping" </dev/null >/dev/null 2>&1
+    sleep 2
+    is_running "$1" && { HOW="provider"; return 0; }
+  done
   c activity broadcast --user "$UIDN" -a android.intent.action.BOOT_COMPLETED -p "$1" -f 32 >/dev/null
-  date +%s >"$NSD/$1.r"
-  log "revive  $1"
+  sleep 2
+  is_running "$1" && { HOW="boot"; return 0; }
+  return 1
+}
+
+try_launch() {  # pkg -> 0 if started
+  act="$(cat "$NSD/$1.act" 2>/dev/null)"
+  [ -n "$act" ] || return 1
+  c activity start --user "$UIDN" --activity-no-animation -n "$act" >/dev/null
+  sleep 3
+  c activity start --user "$UIDN" -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
+  is_running "$1" && { HOW="launch"; return 0; }
+  return 1
+}
+
+launch_allowed() {
+  case "$NS_LAUNCH" in
+    2) return 0 ;;
+    1) screen_on && return 1; return 0 ;;
+  esac
+  return 1
+}
+
+# start_app pkg [manual] -> sets HOW; returns 0 when the app is running afterwards
+start_app() {
+  p="$1"; HOW=""
+  discover "$p"
+  date +%s >"$NSD/$p.r"
+  if [ "$2" = manual ] || [ ! -f "$NSD/$p.nl" ]; then
+    if try_silent "$p"; then
+      rm -f "$NSD/$p.f" "$NSD/$p.nl"; echo "$HOW" >"$NSD/$p.m"
+      log "start   $p via $HOW"; return 0
+    fi
+    f="$(cat "$NSD/$p.f" 2>/dev/null)"; f=$(( ${f:-0} + 1 )); echo "$f" >"$NSD/$p.f"
+    [ "$f" -ge 2 ] && touch "$NSD/$p.nl"
+  fi
+  [ "$2" = manual ] && { log "start   $p failed (no silent start; needs opening)"; return 1; }
+  if launch_allowed && try_launch "$p"; then
+    echo launch >"$NSD/$p.m"; log "start   $p via launch"; return 0
+  fi
+  [ -f "$NSD/$p.nl" ] && [ -z "$(cat "$NSD/$p.act" 2>/dev/null)" ] && log "start   $p failed (no launcher activity)"
+  return 1
 }
 
 # Keep an awake app healthy
@@ -224,8 +305,13 @@ maintain() {  # pkg mode uid
   }
   pids="$(pids_of "$p")"
   if [ -z "$pids" ]; then
-    gap=300; [ "$mode" = agg ] && gap=120
-    [ "$(stamp_age "$NSD/$p.r")" -ge "$gap" ] && revive "$p"
+    gap=55; [ "$mode" = agg ] && gap=25
+    if [ "$(stamp_age "$NSD/$p.r")" -ge "$gap" ]; then
+      # remembered "needs opening" and not allowed right now -> nothing to do this round
+      if [ -f "$NSD/$p.nl" ] && ! launch_allowed; then return 0; fi
+      start_app "$p"
+      ps_snapshot
+    fi
     return 0
   fi
   for pid in $pids; do
@@ -282,7 +368,7 @@ daemon() {
   trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
   while :; do
     NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
-    NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"
+    NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"; NS_LAUNCH="$(conf_get ns_launch 1)"
     if [ ! -s "$NSL" ] || [ "$NS_ON" != 1 ]; then
       for p in $(cat "$NSA" 2>/dev/null); do release "$p" "disabled"; done
       rm -f "$PIDF"; log "daemon exit (nothing to keep awake)"; exit 0
@@ -335,7 +421,7 @@ cmd_remove() {
     valid_pkg "$p" || continue
     in_applied "$p" && { phase; release "$p" "removed"; }
     tsv_del "$NSL" "$p"; tsv_del "$NSO" "$p"
-    rm -f "$NSD/$p.b" "$NSD/$p.r"
+    rm -f "$NSD/$p".*
     log "remove  $p"
     echo "R	$p	ok	removed"
   done
@@ -358,16 +444,22 @@ cmd_set() {  # key value
       case "$v" in [0-2][0-9][0-5][0-9]) ;; *) die "time must be HHMM" ;; esac
       [ "$(int "$v")" -lt 2400 ] || die "time must be HHMM" ;;
     ns_lowbat) case "$v" in ''|*[!0-9]*) die "number 0-90" ;; esac; [ "$v" -le 90 ] || die "number 0-90" ;;
+    ns_launch) case "$v" in 0|1|2) ;; *) die "value must be 0, 1 or 2" ;; esac ;;
     *) die "unknown setting $k" ;;
   esac
   conf_set "$k" "$v"
   echo "OK $k=$v"
   NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
-  NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"
+  NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"; NS_LAUNCH="$(conf_get ns_launch 1)"
   if [ "$NS_ON" = 1 ]; then tick; start_daemon; else cmd_release_all "turned off"; fi
 }
 
 cmd_webdump() {
+  # self-heal: the watcher should be running whenever there is something to keep awake
+  if [ -s "$NSL" ] && [ "$NS_ON" = 1 ] && ! daemon_pid >/dev/null; then
+    log "watcher was not running, restarting"
+    start_daemon
+  fi
   phase
   ps_snapshot
   dp="$(daemon_pid)" || dp=""
@@ -378,6 +470,7 @@ cmd_webdump() {
   echo "S|end=$NS_END"
   echo "S|charge=$NS_CHARGE"
   echo "S|lowbat=$NS_LOWBAT"
+  echo "S|launch=$NS_LAUNCH"
   echo "S|battery=$BAT"
   echo "S|charging=$CHG"
   echo "S|phase=$PHASE"
@@ -392,7 +485,9 @@ cmd_webdump() {
       for pid in $pids; do is_frozen "$uid" "$pid" && fr=1; done
     fi
     rv="$(cat "$NSD/$p.r" 2>/dev/null)"
-    printf 'N|%s|%s|%s|%s|%s|%s\n' "$p" "$mode" "$ap" "$run" "$fr" "$rv"
+    how="$(cat "$NSD/$p.m" 2>/dev/null)"
+    nl=0; [ -f "$NSD/$p.nl" ] && nl=1
+    printf 'N|%s|%s|%s|%s|%s|%s|%s|%s\n' "$p" "$mode" "$ap" "$run" "$fr" "$rv" "$how" "$nl"
   done <"$NSL"
 }
 
@@ -403,8 +498,10 @@ OP Debloater - No Sleep
   nosleep remove pkg..        stop and restore original battery settings
   nosleep list | status       show apps / state
   nosleep set KEY VALUE       ns_on 0|1, ns_start HHMM, ns_end HHMM,
-                              ns_charge 0|1, ns_lowbat 0-90
+                              ns_charge 0|1, ns_lowbat 0-90,
+                              ns_launch 0|1|2 (open apps: never / screen off / any time)
   nosleep tick                run one pass now
+  nosleep start-app pkg       start an app now (silent methods only)
   nosleep start | stop        background watcher
   nosleep release-all         revert everything (used on uninstall)
 EOF
@@ -420,6 +517,10 @@ case "$cmd" in
   webdump)      cmd_webdump ;;
   set)          cmd_set "$1" "$2" ;;
   tick)         phase; tick; echo "OK $PHASE" ;;
+  start-app)    valid_pkg "$1" || die "bad package"
+                if is_running "$1"; then echo "OK running already"
+                elif start_app "$1" manual; then echo "OK started via $HOW"
+                else echo "NO needs opening"; fi ;;
   daemon)       daemon ;;
   start)        start_daemon; daemon_pid >/dev/null && echo "running" || echo "not started (no apps or turned off)" ;;
   stop)         stop_daemon; echo "stopped" ;;
