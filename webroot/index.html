@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1000" />
+  <link rel="stylesheet" href="style.css?v=1100" />
 </head>
 <body>
   <div class="app" id="app">
@@ -111,11 +111,74 @@
 
       <!-- PROFILES -->
       <section class="view" data-view="profiles" hidden>
+        <div class="card romcard">
+          <div class="romcard-txt">
+            <div class="card-title">Preload catalog</div>
+            <div class="muted" id="romSub">–</div>
+          </div>
+          <div class="seg" id="segRom">
+            <button data-v="auto">Auto</button>
+            <button data-v="cn">COS CN</button>
+            <button data-v="glo">COS GLO</button>
+          </div>
+        </div>
         <div class="card hint" id="profSelHint" hidden>
           <span id="profSelText"></span>
           <button class="btn sm primary" id="btnSaveProfile">Save selection as profile</button>
         </div>
         <div id="profList" class="profiles"></div>
+      </section>
+
+      <!-- NO SLEEP -->
+      <section class="view" data-view="nosleep" hidden>
+        <div class="card ns-hero">
+          <div class="ns-hero-top">
+            <div class="ns-hero-txt">
+              <div class="ns-phase" id="nsPhase">–</div>
+              <div class="muted" id="nsPhaseSub">–</div>
+            </div>
+            <label class="switch" aria-label="No Sleep on/off"><input type="checkbox" id="nsOn" /><i></i></label>
+          </div>
+          <div class="ns-timeline" id="nsTimeline" aria-hidden="true">
+            <div class="ns-day" id="nsDay"></div><div class="ns-day" id="nsDay2"></div>
+            <div class="ns-now" id="nsNow"></div>
+          </div>
+          <div class="ns-scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Apps kept awake</div>
+            <button class="btn sm primary" id="btnNsAdd">Add apps</button>
+          </div>
+          <div id="nsList" class="ns-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Optimised schedule</div>
+          <div class="tfields">
+            <label class="tfield"><span>Awake from</span><input type="time" id="nsStart" /></label>
+            <label class="tfield"><span>Bedtime from</span><input type="time" id="nsEnd" /></label>
+          </div>
+          <label class="setting"><span><b>Stay awake while charging</b><small>At bedtime, Optimised apps keep running if the phone is on the charger</small></span>
+            <span class="switch"><input type="checkbox" data-ns="ns_charge" /><i></i></span></label>
+          <div class="setting"><span><b>Low battery pause</b><small>Optimised apps sleep below this level (unless charging)</small></span>
+            <select id="nsLowbat" class="sel sm">
+              <option value="0">Off</option><option value="10">10%</option><option value="15">15%</option>
+              <option value="20">20%</option><option value="25">25%</option><option value="30">30%</option>
+            </select></div>
+        </div>
+
+        <details class="card how">
+          <summary class="card-title">How No Sleep works</summary>
+          <ul>
+            <li><b>Optimised</b>: awake during the day window, released at bedtime so the phone can deep-sleep. Aggressive apps stay awake 24/7.</li>
+            <li>While awake, each app is exempt from battery optimisation and Doze, may run in the background, and is kept in the active standby bucket.</li>
+            <li>A light watcher checks every 30–60 s: it thaws the app if the system freezes it and restarts it if ColorOS kills it.</li>
+            <li>Removing an app (or the module) restores its original battery settings exactly.</li>
+            <li>Tip: in ColorOS, also set the app's <b>Battery usage</b> to <i>Allow background activity</i>. Use the settings button next to each app.</li>
+          </ul>
+        </details>
       </section>
 
       <!-- BACKUP -->
@@ -216,6 +279,7 @@
       <button data-tab="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
       <button data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Apps</span></button>
       <button data-tab="profiles"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Profiles</span></button>
+      <button data-tab="nosleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/><path d="M15 3h4l-4 5h4"/></svg><span>No Sleep</span></button>
       <button data-tab="backup"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg><span>Backup</span></button>
       <button data-tab="tools"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.4-6.4-1.4 1.4M7 17l-1.4 1.4m12.8 0L17 17M7 7 5.6 5.6"/></svg><span>Tools</span></button>
     </nav>
@@ -233,6 +297,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1000"></script>
+  <script type="module" src="app.js?v=1100"></script>
 </body>
 </html>

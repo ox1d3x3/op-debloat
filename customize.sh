@@ -46,6 +46,7 @@ fi
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/bin/debloater" 0 0 0755
+set_perm "$MODPATH/bin/nosleep" 0 0 0755
 set_perm "$MODPATH/system/bin/debloater" 0 0 0755
 for s in service.sh post-fs-data.sh uninstall.sh action.sh; do
   [ -f "$MODPATH/$s" ] && set_perm "$MODPATH/$s" 0 0 0755
@@ -54,8 +55,10 @@ done
 ui_print "- Preparing $BASE"
 mkdir -p "$BASE/bin" "$BASE/data" "$BASE/logs" "$BASE/run" "$BASE/apk"
 cp -f "$MODPATH/bin/debloater" "$BASE/bin/debloater"
+cp -f "$MODPATH/bin/nosleep" "$BASE/bin/nosleep"
+rm -f "$BASE/data/catalog.tsv"   # replaced by catalog-cn.tsv / catalog-glo.tsv in v1.1
 cp -f "$MODPATH"/data/* "$BASE/data/"
-chmod 0755 "$BASE/bin/debloater"
+chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep"
 # a fresh install should not trip the boot-loop guard
 echo 0 > "$BASE/bootcount"
 rm -f "$BASE/rescue"
@@ -74,7 +77,7 @@ ui_print ""
 ui_print " How to use:"
 ui_print "  * KernelSU / SukiSU / KSU Next / APatch: open the module WebUI"
 ui_print "  * Magisk: use WebUI X or KsuWebUI app, or the Action button"
-ui_print "  * Terminal: su -c debloater"
+ui_print "  * Terminal: su -c debloater   (No Sleep: su -c debloater nosleep)"
 ui_print ""
 ui_print " Your old /sdcard/debloater lists are migrated on first run."
 ui_print "- Done"

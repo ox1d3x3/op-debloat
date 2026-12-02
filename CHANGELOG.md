@@ -1,5 +1,30 @@
 # Changelog – OP Debloater (ColorOS / OxygenOS) by Ox1d3x3
 
+## v1.1.0 - COS GLO catalog and No Sleep
+
+### New
+- **COS CN / COS GLO catalogs.**
+  - The Global (and OxygenOS) catalog is new, built from a ColorOS 17 Global dump (CPH2653, EX01): 147 entries, 136 of them present on that device.
+  - The CN catalog is unchanged.
+  - The catalog is picked automatically from the phone's region, and you can switch it on the Profiles tab (Auto / COS CN / COS GLO).
+- **GLO profiles:** Minimal, Recommended, AI (OnePlus AI suite, Gemini, AICore, System Intelligence), Aggressive, Google Extras and **CN Preloads**. CN Preloads covers 20 Chinese apps preloaded on some Global builds: Douyin, Taobao, Alipay, UC, Baidu, Bilibili and others.
+- **No Sleep**, a new tab that keeps chosen apps alive in the background.
+  - **Optimised** (day window, 07:00–22:00 by default) or **Aggressive** (24/7), set per app.
+  - While awake: exempt from battery optimisation and Doze, background running allowed, standby bucket kept active, hibernation off.
+  - Watcher: thaws frozen apps, restarts killed apps (rate-limited), and gives Aggressive apps a lower memory-kill priority.
+  - Stays awake at night while charging (optional). Low-battery pause (15% by default).
+  - Original battery settings are restored exactly when an app is removed, when No Sleep is turned off, or when the module is uninstalled.
+  - Survives reboots: the watcher starts after boot.
+  - Add apps from the No Sleep tab (with suggestions found on the phone) or from an Apps selection (More → Keep awake).
+- **Terminal:** `debloater nosleep ...` and `debloater config set rom auto|cn|glo`.
+
+### Changed
+- `data/catalog.tsv` is renamed to `data/catalog-cn.tsv`, and `profiles.conf` gains a ROM column.
+- The header shows the active catalog, and apps kept awake show a *no sleep* badge in the Apps list.
+
+### Removed
+- Leftover v0.x files: `common/`, `config.sh`, `debloat/`, `my debloat list/`, and the old WebUI scripts.
+
 ## v1.0.0 🚀 – Full rewrite for ColorOS / OxygenOS 15–17
 
 ### New

@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.0.0"
+VER="1.1.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -20,10 +20,9 @@ case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
 SELFDIR="${SELF%/*}"
 MODDIR=""
 for d in "${SELFDIR%/bin}" "/data/adb/modules/$MODID" "$BASE"; do
-  if [ -f "$d/data/catalog.tsv" ]; then MODDIR="$d"; break; fi
+  if [ -f "$d/data/profiles.conf" ]; then MODDIR="$d"; break; fi
 done
 DATA="$MODDIR/data"
-CATALOG="$DATA/catalog.tsv"
 PROFILES_CONF="$DATA/profiles.conf"
 PROTECTED="$DATA/protected.txt"
 
@@ -99,6 +98,25 @@ conf_set() {
 }
 
 MODE="$(conf_get mode uninstall)"
+
+# ---------------------------------------------------------------- ROM catalog (COS CN / COS GLO)
+# rom=auto picks cn when the phone's region is China, otherwise glo.
+detect_rom() {
+  r=""
+  for k in ro.vendor.oplus.regionmark ro.oplus.regionmark persist.sys.oplus.region ro.oplus.pipeline.region; do
+    r="$(getprop "$k" 2>/dev/null)"; [ -n "$r" ] && break
+  done
+  case "$r" in
+    CN|cn) echo cn; return ;;
+    ?*) echo glo; return ;;
+  esac
+  case "$(getprop ro.build.display.id 2>/dev/null)" in *"(CN"*) echo cn ;; *) echo glo ;; esac
+}
+ROM_CFG="$(conf_get rom auto)"
+ROM_AUTO="$(detect_rom)"
+case "$ROM_CFG" in cn|glo) ROM="$ROM_CFG" ;; *) ROM="$ROM_AUTO" ;; esac
+CATALOG="$DATA/catalog-$ROM.tsv"
+[ -f "$CATALOG" ] || CATALOG="$DATA/catalog.tsv"   # pre-1.1 data copy
 
 # ---------------------------------------------------------------- user dir
 fix_media() {
@@ -364,8 +382,13 @@ profile_pkgs() {
       [ -f "$f" ] || die "Profile not found: $id"
       parse_file "$f" ;;
     *)
-      grep -q "^$id|" "$PROFILES_CONF" 2>/dev/null || die "Unknown profile: $id"
-      grep -v '^#' "$CATALOG" | while IFS='|' read -r pkg risk cat profs rest; do
+      # optional rom prefix: cn:rec / glo:rec ; default is the active ROM
+      r="$ROM"; cat_f="$CATALOG"
+      case "$id" in
+        cn:*|glo:*) r="${id%%:*}"; id="${id#*:}"; cat_f="$DATA/catalog-$r.tsv" ;;
+      esac
+      grep -q "^$r|$id|" "$PROFILES_CONF" 2>/dev/null || die "Unknown profile: $id ($r)"
+      grep -v '^#' "$cat_f" | while IFS='|' read -r pkg risk cat profs rest; do
         case ",$profs," in *",$id,"*) echo "$pkg" ;; esac
       done ;;
   esac
@@ -478,6 +501,9 @@ cmd_info() {
   rom_info
   echo "root=$(root_manager)"
   echo "mode=$MODE"
+  echo "catalog=$ROM"
+  echo "catalog_setting=$ROM_CFG"
+  echo "catalog_auto=$ROM_AUTO"
   echo "reapply_boot=$(conf_get reapply_boot 0)"
   echo "bootguard=$(conf_get bootguard 1)"
   echo "restore_on_uninstall=$(conf_get restore_on_uninstall 1)"
@@ -517,10 +543,11 @@ cmd_webinit() {
   echo "@INFO"; cmd_info
   echo "@PROTECT"; dyn_protect; for p in $DYN_PROTECT; do echo "$p"; done
   grep -v '^#' "$PROTECTED" | grep .
-  echo "@PROFILES"; grep -v '^#' "$PROFILES_CONF" | grep .
+  echo "@PROFILES"; grep "^$ROM|" "$PROFILES_CONF" | cut -d'|' -f2-
   echo "@CUSTOM"; cmd_profiles
   echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
+  echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
   cmd_apps --cached
 }
 
@@ -676,7 +703,7 @@ cmd_config() {
     set)
       k="$2"; v="$3"
       case "$k=$v" in
-        mode=uninstall|mode=disable|reapply_boot=[01]|bootguard=[01]|restore_on_uninstall=[01]) conf_set "$k" "$v"; echo "OK $k=$v" ;;
+        mode=uninstall|mode=disable|reapply_boot=[01]|bootguard=[01]|restore_on_uninstall=[01]|rom=auto|rom=cn|rom=glo) conf_set "$k" "$v"; echo "OK $k=$v" ;;
         *) die "Invalid setting: $k=$v" ;;
       esac ;;
     *) [ -f "$CONF" ] && cat "$CONF" ;;
@@ -732,7 +759,7 @@ pause() { printf 'Press Enter...'; read -r _x; }
 menu_pick_profile() {
   i=0; : >"$RUN/menu.ids"
   echo
-  grep -v '^#' "$PROFILES_CONF" | grep . | while IFS='|' read -r id nm desc; do
+  grep "^$ROM|" "$PROFILES_CONF" | cut -d'|' -f2- | while IFS='|' read -r id nm desc; do
     i=$((i + 1)); echo "$id" >>"$RUN/menu.ids"
     printf '  %2d) %-15s %s\n' "$i" "$nm" "$desc"
   done
@@ -764,7 +791,7 @@ menu() {
 ====================================================
   Device : $(gp ro.product.model)   Android $(gp ro.build.version.release)
   $(rom_info | head -n 1 | sed 's/rom=/ROM    : /')
-  Mode   : $MODE
+  Mode   : $MODE    Catalog: $(echo "$ROM" | tr a-z A-Z)
 ----------------------------------------------------
    1) Apply a profile
    2) Remove packages (type names)
@@ -814,14 +841,17 @@ Usage: debloater [command] [args]
   parse  <file>                print valid package names found in a file
   profile-save NAME pkg..      save a custom profile
   dns    adguard|family|cloudflare|quad9|mullvad|nextdns|off|<host>
-  config [get KEY | set KEY VALUE]   keys: mode reapply_boot bootguard restore_on_uninstall
-Profiles: min rec max ai cn gapps custom:<name>
+  config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
+  nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
+Catalog: rom=auto|cn|glo (active: $ROM)
+Profiles (cn) : min rec max ai cn gapps      Profiles (glo): min rec max ai cnpre gapps
+              prefix to pick a catalog: cn:rec  glo:ai     custom:<name>
 EOF
 }
 
 # ---------------------------------------------------------------- main
 ensure_root
-[ -f "$CATALOG" ] || die "Data files not found (catalog.tsv). Reinstall the module."
+[ -f "$CATALOG" ] || die "Data files not found (catalog-$ROM.tsv). Reinstall the module."
 
 while [ $# -gt 0 ]; do
   case "$1" in -m) MACHINE=1; shift ;; *) break ;; esac
@@ -854,6 +884,7 @@ case "$c" in
   config)          cmd_config "$@" ;;
   log)             tail -n "${1:-200}" "$LOGF" 2>/dev/null ;;
   action)          cmd_action ;;
+  nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
   version|-v)      echo "$VER" ;;
   # v0.x compatibility
   --default|default)           collect --profile rec; run_batch remove "Profile rec" "$RUN/batch.in" ;;
