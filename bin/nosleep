@@ -1,0 +1,429 @@
+#!/system/bin/sh
+# OP Debloater - No Sleep
+# Keeps chosen apps alive in the background on ColorOS / OxygenOS (CN + Global).
+#
+# Per app, while "awake":
+#   - battery optimisation off   (deviceidle user whitelist -> Doze exemption)
+#   - background running allowed (appops RUN_ANY_IN_BACKGROUND / RUN_IN_BACKGROUND = allow)
+#   - app standby bucket kept "active", app marked not-inactive, hibernation off
+#   - watcher: thaws the app if the system freezes it, revives it if it gets killed
+#   - aggressive only: lowers the process oom score so low-memory kills hit it last
+# Modes:
+#   opt (Optimised)  : awake during the day window (default 07:00-22:00); at bedtime the
+#                      exemptions are reverted so the phone sleeps normally. Stays awake
+#                      at night while charging (optional) and pauses below a battery level.
+#   agg (Aggressive) : awake 24/7.
+# Everything changed is recorded first and restored exactly on release/remove.
+
+BASE="/data/adb/op-debloat"
+RUN="$BASE/run"
+NSL="$BASE/nosleep.tsv"      # pkg  mode  uid  added
+NSO="$BASE/nosleep.orig"     # pkg  whitelisted_before(0/1)  run_any_bg  run_bg
+NSA="$BASE/nosleep.applied"  # packages currently boosted
+CONF="$BASE/config"
+LOGF="$BASE/logs/nosleep.log"
+NSD="$RUN/ns"                # per-app timestamps
+PIDF="$RUN/ns.pid"
+CG="${OPD_CGROOT:-/sys/fs/cgroup}"
+FZ="${OPD_FREEZER:-/dev/freezer}"
+PROCFS="${OPD_PROC:-/proc}"
+PSY="${OPD_PSY:-/sys/class/power_supply/battery}"
+TAB="$(printf '\t')"
+UIDN=0
+
+SELF="$0"
+case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
+
+mkdir -p "$BASE" "$RUN" "$NSD" "${LOGF%/*}" 2>/dev/null
+touch "$NSL" "$NSO" "$NSA" 2>/dev/null
+
+# ------------------------------------------------------------------ helpers
+log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
+
+log_rotate() {
+  sz=$(wc -c <"$LOGF" 2>/dev/null)
+  case "$sz" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$sz" -gt 262144 ] && tail -n 800 "$LOGF" >"$LOGF.tmp" 2>/dev/null && mv -f "$LOGF.tmp" "$LOGF"
+}
+
+die() { echo "E $*"; exit 1; }
+
+conf_get() {
+  v=""
+  [ -f "$CONF" ] && v="$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1)"
+  [ -z "$v" ] && v="$2"
+  printf '%s' "$v"
+}
+
+conf_set() {
+  touch "$CONF"
+  grep -v "^$1=" "$CONF" >"$CONF.tmp" 2>/dev/null
+  printf '%s=%s\n' "$1" "$2" >>"$CONF.tmp"
+  mv -f "$CONF.tmp" "$CONF"
+}
+
+valid_pkg() {
+  case "$1" in
+    ''|*[!A-Za-z0-9._]*|.*|*.|*..*) return 1 ;;
+    *.*) return 0 ;;
+  esac
+  return 1
+}
+
+re_esc() { printf '%s' "$1" | sed 's/\./\\./g'; }
+
+c() { cmd "$@" </dev/null 2>&1 | cat; }          # stdout through a pipe (avoids Failed transaction)
+
+tsv_get() {  # file pkg -> line
+  grep "^$(re_esc "$2")$TAB" "$1" 2>/dev/null | head -n 1
+}
+
+tsv_del() {  # file pkg
+  grep -v "^$(re_esc "$2")$TAB" "$1" >"$1.tmp" 2>/dev/null
+  mv -f "$1.tmp" "$1"
+}
+
+in_applied() { grep -Fxq "$1" "$NSA" 2>/dev/null; }
+
+int() {  # "0705" -> 705
+  n="$(printf '%s' "$1" | sed 's/^0*//')"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  printf '%s' "$n"
+}
+
+now_epoch() { date +%s; }
+
+# ------------------------------------------------------------------ environment
+NS_ON="$(conf_get ns_on 1)"
+NS_START="$(conf_get ns_start 0700)"     # day (awake) window start
+NS_END="$(conf_get ns_end 2200)"         # bedtime start
+NS_CHARGE="$(conf_get ns_charge 1)"      # keep optimised apps awake at night while charging
+NS_LOWBAT="$(conf_get ns_lowbat 15)"     # pause optimised apps below this % (0 = never)
+
+now_hhmm() { printf '%s' "${OPD_NOW:-$(date +%H%M)}"; }
+
+is_day() {
+  n=$(int "$(now_hhmm)"); s=$(int "$NS_START"); e=$(int "$NS_END")
+  [ "$s" = "$e" ] && return 0
+  if [ "$s" -lt "$e" ]; then
+    [ "$n" -ge "$s" ] && [ "$n" -lt "$e" ]
+  else
+    [ "$n" -ge "$s" ] || [ "$n" -lt "$e" ]
+  fi
+}
+
+battery_read() {
+  BAT="$(cat "$PSY/capacity" 2>/dev/null)"
+  case "$BAT" in ''|*[!0-9]*) BAT=100 ;; esac
+  case "$(cat "$PSY/status" 2>/dev/null)" in
+    Charging|Full) CHG=1 ;;
+    *) CHG=0 ;;
+  esac
+}
+
+# Why an optimised app is awake/asleep right now (sets PHASE)
+phase() {
+  battery_read
+  if [ "$NS_ON" != 1 ]; then PHASE="off"
+  elif [ "$NS_LOWBAT" -gt 0 ] 2>/dev/null && [ "$BAT" -lt "$NS_LOWBAT" ] && [ "$CHG" = 0 ]; then PHASE="lowbat"
+  elif is_day; then PHASE="day"
+  elif [ "$NS_CHARGE" = 1 ] && [ "$CHG" = 1 ]; then PHASE="charging"
+  else PHASE="bedtime"; fi
+}
+
+want_awake() {  # mode
+  [ "$NS_ON" = 1 ] || return 1
+  [ "$1" = agg ] && return 0
+  case "$PHASE" in day|charging) return 0 ;; esac
+  return 1
+}
+
+# ------------------------------------------------------------------ package state
+pkg_uid() {
+  c package list packages -U --user "$UIDN" "$1" | sed -n "s/^package:$(re_esc "$1") uid:\([0-9]*\).*/\1/p" | head -n 1
+}
+
+op_mode() {  # pkg op -> allow|ignore|deny|default|...
+  m="$(c appops get "$1" "$2" | sed -n "s/.*$2: \([a-z_]*\).*/\1/p" | head -n 1)"
+  printf '%s' "${m:-default}"
+}
+
+record_orig() {
+  [ -n "$(tsv_get "$NSO" "$1")" ] && return 0
+  wl=0
+  c deviceidle whitelist | grep -q "^user,$(re_esc "$1")," && wl=1
+  printf '%s\t%s\t%s\t%s\n' "$1" "$wl" "$(op_mode "$1" RUN_ANY_IN_BACKGROUND)" "$(op_mode "$1" RUN_IN_BACKGROUND)" >>"$NSO"
+}
+
+boost() {  # pkg mode
+  c deviceidle whitelist "+$1" >/dev/null
+  c appops set "$1" RUN_ANY_IN_BACKGROUND allow >/dev/null
+  c appops set "$1" RUN_IN_BACKGROUND allow >/dev/null
+  c activity set-standby-bucket "$1" active >/dev/null
+  c activity set-inactive "$1" false >/dev/null
+  c app_hibernation set-state --global "$1" false >/dev/null
+  date +%s >"$NSD/$1.b"
+  in_applied "$1" || echo "$1" >>"$NSA"
+  log "awake   $1 ($2, $PHASE)"
+}
+
+release() {  # pkg reason
+  o="$(tsv_get "$NSO" "$1")"
+  wl="$(printf '%s' "$o" | cut -f2)"; rab="$(printf '%s' "$o" | cut -f3)"; rib="$(printf '%s' "$o" | cut -f4)"
+  [ "$wl" = 1 ] || c deviceidle whitelist "-$1" >/dev/null
+  c appops set "$1" RUN_ANY_IN_BACKGROUND "${rab:-default}" >/dev/null
+  c appops set "$1" RUN_IN_BACKGROUND "${rib:-default}" >/dev/null
+  grep -Fxv "$1" "$NSA" >"$NSA.tmp" 2>/dev/null; mv -f "$NSA.tmp" "$NSA"
+  log "sleep   $1 ($2)"
+}
+
+ps_snapshot() {
+  ps -A -o PID,NAME 2>/dev/null | sed 1d >"$RUN/ns.ps"
+}
+
+pids_of() {  # pkg -> pids of pkg and pkg:service processes
+  grep -F "$1" "$RUN/ns.ps" 2>/dev/null | while read -r pid name; do
+    case "$name" in "$1"|"$1":*) echo "$pid" ;; esac
+  done
+}
+
+is_frozen() {  # uid pid
+  f="$CG/uid_$1/pid_$2/cgroup.freeze"
+  [ -f "$f" ] && [ "$(cat "$f" 2>/dev/null)" = 1 ] && return 0
+  [ -f "$FZ/frozen/cgroup.procs" ] && grep -qx "$2" "$FZ/frozen/cgroup.procs" 2>/dev/null && return 0
+  return 1
+}
+
+thaw() {  # uid pid
+  f="$CG/uid_$1/pid_$2/cgroup.freeze"
+  [ -f "$f" ] && echo 0 >"$f" 2>/dev/null
+  [ -f "$FZ/frozen/cgroup.procs" ] && grep -qx "$2" "$FZ/frozen/cgroup.procs" 2>/dev/null \
+    && echo "$2" >"$FZ/cgroup.procs" 2>/dev/null
+}
+
+stamp_age() {  # file -> seconds since stamp (large if missing)
+  t="$(cat "$1" 2>/dev/null)"
+  case "$t" in ''|*[!0-9]*) echo 999999; return ;; esac
+  echo $(( $(now_epoch) - t ))
+}
+
+revive() {  # pkg
+  c activity broadcast --user "$UIDN" -a android.intent.action.BOOT_COMPLETED -p "$1" -f 32 >/dev/null
+  date +%s >"$NSD/$1.r"
+  log "revive  $1"
+}
+
+# Keep an awake app healthy
+maintain() {  # pkg mode uid
+  p="$1"; mode="$2"; uid="$3"
+  # standby bucket decays over time; refresh every 10 min
+  [ "$(stamp_age "$NSD/$p.b")" -ge 600 ] && {
+    c activity set-standby-bucket "$p" active >/dev/null
+    c activity set-inactive "$p" false >/dev/null
+    date +%s >"$NSD/$p.b"
+  }
+  pids="$(pids_of "$p")"
+  if [ -z "$pids" ]; then
+    gap=300; [ "$mode" = agg ] && gap=120
+    [ "$(stamp_age "$NSD/$p.r")" -ge "$gap" ] && revive "$p"
+    return 0
+  fi
+  for pid in $pids; do
+    if [ -n "$uid" ] && is_frozen "$uid" "$pid"; then
+      thaw "$uid" "$pid"
+      log "thaw    $p pid $pid"
+    fi
+    if [ "$mode" = agg ]; then
+      o="$PROCFS/$pid/oom_score_adj"
+      v="$(cat "$o" 2>/dev/null)"
+      case "$v" in ''|*[!0-9-]*) ;; *) [ "$v" -gt 200 ] && echo 200 >"$o" 2>/dev/null ;; esac
+    fi
+  done
+}
+
+# ------------------------------------------------------------------ one pass
+tick() {
+  mkdir "$RUN/ns.lock" 2>/dev/null || {
+    lp="$(cat "$RUN/ns.lock/pid" 2>/dev/null)"
+    if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then return 0; fi
+    rm -rf "$RUN/ns.lock"; mkdir "$RUN/ns.lock" 2>/dev/null || return 0
+  }
+  echo $$ >"$RUN/ns.lock/pid"
+  phase
+  echo "$PHASE" >"$RUN/ns.phase"
+  ps_snapshot
+  while IFS="$TAB" read -r p mode uid added; do
+    [ -z "$p" ] && continue
+    if want_awake "$mode"; then
+      in_applied "$p" || boost "$p" "$mode"
+      maintain "$p" "$mode" "$uid"
+    else
+      in_applied "$p" && release "$p" "$PHASE"
+    fi
+  done <"$NSL"
+  # packages released from the list but still applied (safety net)
+  for p in $(cat "$NSA" 2>/dev/null); do
+    [ -n "$(tsv_get "$NSL" "$p")" ] || release "$p" "removed"
+  done
+  rm -rf "$RUN/ns.lock"
+}
+
+# ------------------------------------------------------------------ daemon
+daemon_pid() {
+  dp="$(cat "$PIDF" 2>/dev/null)"
+  [ -n "$dp" ] && kill -0 "$dp" 2>/dev/null && { echo "$dp"; return 0; }
+  return 1
+}
+
+daemon() {
+  if daemon_pid >/dev/null; then echo "running"; exit 0; fi
+  echo $$ >"$PIDF"
+  log "daemon start (pid $$)"
+  trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
+  while :; do
+    NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
+    NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"
+    if [ ! -s "$NSL" ] || [ "$NS_ON" != 1 ]; then
+      for p in $(cat "$NSA" 2>/dev/null); do release "$p" "disabled"; done
+      rm -f "$PIDF"; log "daemon exit (nothing to keep awake)"; exit 0
+    fi
+    tick
+    log_rotate
+    iv=60; grep -q "${TAB}agg$TAB" "$NSL" && iv=30
+    sleep "${OPD_INTERVAL:-$iv}"
+  done
+}
+
+start_daemon() {
+  [ -s "$NSL" ] || return 0
+  [ "$(conf_get ns_on 1)" = 1 ] || return 0
+  daemon_pid >/dev/null && return 0
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$SELF" daemon </dev/null >/dev/null 2>&1 &
+  else
+    ( sh "$SELF" daemon </dev/null >/dev/null 2>&1 & )
+  fi
+  sleep 1
+}
+
+stop_daemon() {
+  dp="$(daemon_pid)" && kill "$dp" 2>/dev/null
+  rm -f "$PIDF"
+}
+
+# ------------------------------------------------------------------ commands
+cmd_add() {  # mode pkg...
+  mode="$1"; shift
+  case "$mode" in opt|agg) ;; *) die "mode must be opt or agg" ;; esac
+  for p in "$@"; do
+    valid_pkg "$p" || { echo "R	$p	fail	invalid name"; continue; }
+    uid="$(pkg_uid "$p")"
+    [ -z "$uid" ] && { echo "R	$p	fail	not installed"; continue; }
+    record_orig "$p"
+    old="$(tsv_get "$NSL" "$p" | cut -f4)"
+    tsv_del "$NSL" "$p"
+    printf '%s\t%s\t%s\t%s\n' "$p" "$mode" "$uid" "${old:-$(date +%s)}" >>"$NSL"
+    log "add     $p ($mode)"
+    echo "R	$p	ok	$mode"
+  done
+  tick
+  start_daemon
+}
+
+cmd_remove() {
+  for p in "$@"; do
+    valid_pkg "$p" || continue
+    in_applied "$p" && { phase; release "$p" "removed"; }
+    tsv_del "$NSL" "$p"; tsv_del "$NSO" "$p"
+    rm -f "$NSD/$p.b" "$NSD/$p.r"
+    log "remove  $p"
+    echo "R	$p	ok	removed"
+  done
+  [ -s "$NSL" ] || stop_daemon
+}
+
+cmd_release_all() {
+  stop_daemon
+  phase
+  for p in $(cat "$NSA" 2>/dev/null); do release "$p" "${1:-release-all}"; done
+}
+
+cmd_set() {  # key value
+  k="$1"; v="$2"
+  case "$k" in
+    ns_on|ns_charge) case "$v" in 0|1) ;; *) die "value must be 0 or 1" ;; esac ;;
+    ns_start|ns_end)
+      v="$(printf '%s' "$v" | tr -d ':')"
+      [ ${#v} = 3 ] && v="0$v"
+      case "$v" in [0-2][0-9][0-5][0-9]) ;; *) die "time must be HHMM" ;; esac
+      [ "$(int "$v")" -lt 2400 ] || die "time must be HHMM" ;;
+    ns_lowbat) case "$v" in ''|*[!0-9]*) die "number 0-90" ;; esac; [ "$v" -le 90 ] || die "number 0-90" ;;
+    *) die "unknown setting $k" ;;
+  esac
+  conf_set "$k" "$v"
+  echo "OK $k=$v"
+  NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
+  NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"
+  if [ "$NS_ON" = 1 ]; then tick; start_daemon; else cmd_release_all "turned off"; fi
+}
+
+cmd_webdump() {
+  phase
+  ps_snapshot
+  dp="$(daemon_pid)" || dp=""
+  echo "S|daemon=${dp:+1}"
+  echo "S|pid=$dp"
+  echo "S|on=$NS_ON"
+  echo "S|start=$NS_START"
+  echo "S|end=$NS_END"
+  echo "S|charge=$NS_CHARGE"
+  echo "S|lowbat=$NS_LOWBAT"
+  echo "S|battery=$BAT"
+  echo "S|charging=$CHG"
+  echo "S|phase=$PHASE"
+  echo "S|now=$(now_hhmm)"
+  while IFS="$TAB" read -r p mode uid added; do
+    [ -z "$p" ] && continue
+    ap=0; in_applied "$p" && ap=1
+    pids="$(pids_of "$p")"
+    run=0; fr=0
+    if [ -n "$pids" ]; then
+      run=1
+      for pid in $pids; do is_frozen "$uid" "$pid" && fr=1; done
+    fi
+    rv="$(cat "$NSD/$p.r" 2>/dev/null)"
+    printf 'N|%s|%s|%s|%s|%s|%s\n' "$p" "$mode" "$ap" "$run" "$fr" "$rv"
+  done <"$NSL"
+}
+
+usage() {
+  cat <<EOF
+OP Debloater - No Sleep
+  nosleep add opt|agg pkg..   keep apps awake (opt = day window, agg = 24/7)
+  nosleep remove pkg..        stop and restore original battery settings
+  nosleep list | status       show apps / state
+  nosleep set KEY VALUE       ns_on 0|1, ns_start HHMM, ns_end HHMM,
+                              ns_charge 0|1, ns_lowbat 0-90
+  nosleep tick                run one pass now
+  nosleep start | stop        background watcher
+  nosleep release-all         revert everything (used on uninstall)
+EOF
+}
+
+[ "$(id -u 2>/dev/null)" = 0 ] || die "Run as root (su)."
+cmd="$1"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  add)          cmd_add "$@" ;;
+  mode)         m="$1"; shift; cmd_add "$m" "$@" ;;
+  remove|rm)    cmd_remove "$@" ;;
+  list|status)  cmd_webdump ;;
+  webdump)      cmd_webdump ;;
+  set)          cmd_set "$1" "$2" ;;
+  tick)         phase; tick; echo "OK $PHASE" ;;
+  daemon)       daemon ;;
+  start)        start_daemon; daemon_pid >/dev/null && echo "running" || echo "not started (no apps or turned off)" ;;
+  stop)         stop_daemon; echo "stopped" ;;
+  release-all)  cmd_release_all "$1" ;;
+  log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
+  *)            usage ;;
+esac

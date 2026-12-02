@@ -6,7 +6,7 @@
 
 <p align="center">
   Systemless debloater for <b>OnePlus / OPPO / realme</b> on <b>ColorOS & OxygenOS 15 – 17</b> (CN + Global).<br/>
-  <sub>Pick apps, apply profiles, export/import lists, undo anything.</sub>
+  <sub>Pick apps, apply profiles, export/import lists, undo anything, and keep important apps awake with No Sleep.</sub>
 </p>
 
 <p align="center">
@@ -25,7 +25,11 @@
 - **Everything is reversible.**
   - System apps come back with `install-existing`.
   - Non-system apps get an **APK backup** before they are uninstalled, so they can be reinstalled later.
-- **Profiles.** Built-in *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem* and *Google Extras*, plus your own profiles saved from any selection.
+- **Two preload catalogs: COS CN and COS GLO.** The right one is picked from the phone's region, and you can switch it on the Profiles tab.
+  - **COS CN:** *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem*, *Google Extras*.
+  - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
+  - Plus your own profiles saved from any selection.
+- **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
 - **Export / Import.**
   - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
   - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
@@ -44,6 +48,33 @@
    - **Magisk** has no built-in WebUI. Use the **WebUI X** or **KsuWebUI** app, or the module's **Action** button. The Action button re-applies your removals.
 3. Terminal: `su -c debloater`.
 
+## No Sleep
+
+ColorOS and OxygenOS freeze and close background apps after a few minutes, which delays notifications. No Sleep keeps chosen apps alive. Open the **No Sleep** tab, tap **Add apps** and pick a mode per app.
+
+| Mode | When the app is kept awake | Use for |
+|---|---|---|
+| **Optimised** (default) | During the day window (07:00–22:00 by default). At bedtime the exemptions are reverted so the phone deep-sleeps overnight. | Most apps |
+| **Aggressive** | 24/7 | A few apps that must never miss a message |
+
+While an app is awake:
+- It is exempt from battery optimisation and Doze.
+- It may run in the background.
+- It is kept in the *active* standby bucket.
+- App hibernation is off.
+
+A light watcher runs every 60 s (30 s when an Aggressive app is set). It:
+- thaws the app if the system freezes it;
+- restarts it if ColorOS kills it (rate-limited);
+- for Aggressive apps, lowers the memory-kill priority.
+
+Smart extras:
+- **Stay awake while charging:** at bedtime, Optimised apps keep running while the phone is on the charger.
+- **Low battery pause:** Optimised apps sleep below a battery level (15% by default) unless charging.
+- **Clean revert:** each app's original battery settings are recorded and restored exactly when it is removed, when No Sleep is turned off, or when the module is uninstalled.
+
+Tip: in ColorOS, also set the app's *Battery usage* to *Allow background activity*. The **Battery settings** button opens that page.
+
 ## Removal methods
 
 | Mode | What happens | Restore |
@@ -55,7 +86,9 @@
 
 ```text
 debloater                       interactive menu
-debloater apply rec             apply a profile (min rec max ai cn gapps custom:<name>)
+debloater apply rec             apply a profile from the active catalog
+debloater apply glo:ai          pick the catalog explicitly (cn:<id> / glo:<id> / custom:<name>)
+debloater config set rom glo    catalog: auto | cn | glo
 debloater remove pkg1 pkg2      remove packages (or -f file.json / --profile id)
 debloater restore --all         restore everything OP Debloater removed
 debloater undo                  undo the last removal
@@ -63,12 +96,18 @@ debloater reapply               re-remove apps that came back after an OTA
 debloater export                export removed list
 debloater dns adguard           Private DNS preset (or off / <host>)
 debloater config set mode disable
+
+debloater nosleep add opt com.whatsapp       keep awake (opt = day window, agg = 24/7)
+debloater nosleep remove com.whatsapp        stop and restore original settings
+debloater nosleep set ns_end 2300            bedtime (also ns_start, ns_charge, ns_lowbat, ns_on)
+debloater nosleep status
 ```
 
 ## Files
 
 ```text
 /data/adb/op-debloat/          state.tsv (what was removed and how), apk/ backups, logs/, config
+                               nosleep.tsv / nosleep.orig (No Sleep apps and their original settings)
 /sdcard/debloater/profiles/    your custom profiles (plain text, one package per line)
 /sdcard/debloater/exports/     exports (JSON + .list)
 /sdcard/debloater/import/      drop lists here to import
@@ -78,7 +117,7 @@ Upgrading from v0.x? Your old `disabled.list` is migrated automatically, so thos
 
 ## Catalog
 
-`data/catalog.tsv` holds one line per package: `package|risk|category|profiles|name|description`. Risk is `safe`, `caution` or `expert`. PRs with ColorOS / OxygenOS 17 package findings are welcome.
+`data/catalog-cn.tsv` (COS CN) and `data/catalog-glo.tsv` (COS GLO / OxygenOS) hold one line per package: `package|risk|category|profiles|name|description`. Risk is `safe`, `caution` or `expert`. Profiles per catalog are defined in `data/profiles.conf` (`rom|id|name|description`). PRs with package findings from your device are welcome.
 
 ## Disclaimer
 

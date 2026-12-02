@@ -7,7 +7,10 @@ for d in /data/adb/ksu/bin /data/adb/ap/bin; do
   grep -q "OP Debloater launcher" "$d/debloater" 2>/dev/null && rm -f "$d/debloater"
 done
 
-if grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; then
+# No Sleep: always give the battery settings back
+[ -f "$BASE/bin/nosleep" ] && [ -s "$BASE/nosleep.applied" ] && NS=1 || NS=0
+
+if [ "$NS" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; }; then
   rm -rf "$BASE"
   exit 0
 fi
@@ -21,7 +24,11 @@ fi
   done
   L=/data/local/tmp/op-debloat-uninstall.log
   [ -d /data/local/tmp ] || L=/dev/null
-  sh "$BASE/bin/debloater" restore --all --label "Module uninstall" > "$L" 2>&1
+  : > "$L" 2>/dev/null
+  [ "$NS" = 1 ] && sh "$BASE/bin/nosleep" release-all "module removed" >> "$L" 2>&1
+  if ! grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then
+    sh "$BASE/bin/debloater" restore --all --label "Module uninstall" >> "$L" 2>&1
+  fi
   rm -rf "$BASE"
 ) </dev/null >/dev/null 2>&1 &
 exit 0

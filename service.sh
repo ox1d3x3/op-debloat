@@ -11,8 +11,9 @@ chmod 0755 "$ENG" 2>/dev/null
 # Keep a copy of the engine + data outside the module dir so uninstall.sh
 # can still restore apps after the module folder is deleted.
 cp -f "$ENG" "$BASE/bin/debloater" 2>/dev/null
+cp -f "$MODDIR/bin/nosleep" "$BASE/bin/nosleep" 2>/dev/null
 cp -f "$MODDIR"/data/* "$BASE/data/" 2>/dev/null
-chmod 0755 "$BASE/bin/debloater" 2>/dev/null
+chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep" 2>/dev/null
 
 # Terminal launcher for root managers whose bin dir is on the su PATH.
 # (Magisk mounts system/bin/debloater directly.)
@@ -56,6 +57,12 @@ until [ "$(getprop sys.boot_completed)" = "1" ]; do
 done
 sleep 30
 echo 0 > "$BASE/bootcount"
+
+# --- No Sleep watcher ---
+if [ -s "$BASE/nosleep.tsv" ]; then
+  # exemptions survive a reboot; the first tick re-checks every app against the schedule
+  sh "$MODDIR/bin/nosleep" start >/dev/null 2>&1
+fi
 
 # --- Optional: re-apply removals that came back (OTA / ROM resets) ---
 if grep -q '^reapply_boot=1' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then

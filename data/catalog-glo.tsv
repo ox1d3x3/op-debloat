@@ -1,0 +1,170 @@
+# OP Debloater catalog - COS GLO / OxygenOS (Global, EU, IN builds)
+# Built from a ColorOS 17 Global dump (CPH2653_17.0.0.102 EX01) plus known OOS packages.
+# Format: package|risk|category|profiles|name|description
+#   risk     : safe | caution | expert
+#   profiles : comma list of GLO profile ids (see profiles.conf), or - for none
+# Packages that are not installed on a device are skipped automatically.
+# Anything in protected.txt is never touched, even if listed here.
+
+# ---------------- Ads & Analytics ----------------
+com.oplus.statistics.rom|safe|Ads & Analytics|min,rec,max|ROM Statistics|Uploads usage statistics
+com.coloros.activation|safe|Ads & Analytics|min,rec,max|Activation Stats|Sends device activation data
+com.coloros.bootreg|safe|Ads & Analytics|min,rec,max|Boot Registration|First-boot registration ping
+com.oplus.logkit|safe|Ads & Analytics|min,rec,max|Log Kit|Diagnostic log collection tool
+com.oplus.olc|safe|Ads & Analytics|rec,max|Log Collector|Background log and crash collection
+com.oplus.onetrace|safe|Ads & Analytics|rec,max|OneTrace|Performance trace collection
+com.android.traceur|safe|Ads & Analytics|rec,max|System Tracing|Developer tracing tool
+com.google.android.feedback|safe|Ads & Analytics|min,rec,max,gapps|Google Feedback|Crash / feedback reporter
+com.google.mainline.telemetry|safe|Ads & Analytics|rec,max|Mainline Telemetry|Google module telemetry stub
+com.google.mainline.adservices|safe|Ads & Analytics|rec,max|Mainline AdServices|Google ad-services module stub
+com.oplus.postmanservice|caution|Ads & Analytics|max|Postman Service|Diagnostics / feedback upload channel
+com.oplus.gleanerservice|caution|Ads & Analytics|max|Gleaner Service|Usage data collection
+com.oplus.stdid|caution|Ads & Analytics|max|Standard ID|Advertising / device ID provider (OAID)
+com.heytap.mcs|caution|Ads & Analytics|max|HeyTap Push|Push channel for HeyTap apps (promos and their notifications)
+com.google.android.adservices.api|caution|Ads & Analytics|max|Android AdServices|Privacy Sandbox ad APIs (topics, attribution)
+com.google.android.ondevicepersonalization.services|caution|Ads & Analytics|max|On-device Personalization|Privacy Sandbox personalization
+com.google.android.federatedcompute|caution|Ads & Analytics|max|Federated Compute|Federated learning jobs
+com.google.android.partnersetup|caution|Ads & Analytics|max|Google Partner Setup|Partner search / client-ID setup
+
+# ---------------- Partner bloat ----------------
+com.facebook.appmanager|safe|Partner Bloat|min,rec,max|Facebook App Manager|Preinstalled Facebook updater
+com.facebook.services|safe|Partner Bloat|min,rec,max|Facebook Services|Preinstalled Facebook services
+com.facebook.system|safe|Partner Bloat|min,rec,max|Facebook App Installer|Preinstalled Facebook installer
+com.netflix.partner.activation|safe|Partner Bloat|min,rec,max|Netflix Activation|Partner activation stub
+com.facebook.katana|safe|Partner Bloat|max|Facebook|Facebook app (often a real user install)
+com.netflix.mediaclient|safe|Partner Bloat|max|Netflix|Preinstalled Netflix
+com.amazon.mShop.android.shopping|safe|Partner Bloat|max|Amazon Shopping|Preinstalled Amazon
+com.linkedin.android|safe|Partner Bloat|max|LinkedIn|Preinstalled LinkedIn
+com.booking|safe|Partner Bloat|max|Booking.com|Preinstalled Booking
+com.agoda.mobile.consumer|safe|Partner Bloat|max|Agoda|Preinstalled Agoda
+com.einnovation.temu|safe|Partner Bloat|max|Temu|Preinstalled Temu
+com.microsoft.appmanager|caution|Partner Bloat|max|Link to Windows|Phone Link companion; keep if you use it
+com.microsoft.deviceintegrationservice|caution|Partner Bloat|max|Microsoft Device Integration|Phone Link service
+com.microsoftsdk.crossdeviceservicebroker|caution|Partner Bloat|max|Cross Device Service|Phone Link broker
+com.mediatek.omacp|safe|Partner Bloat|rec,max|OMA Client Provisioning|MediaTek carrier provisioning stub (unused on Snapdragon)
+com.android.email.partnerprovider|safe|Partner Bloat|rec,max|Email Partner Provider|Partner email account presets
+
+# ---------------- OnePlus / OPLUS apps ----------------
+com.oplus.contentportal|safe|Store & Promotions|rec,max|Content Portal|Recommended content hub
+com.oneplus.membership|safe|Store & Promotions|rec,max|Red Cable Club|OnePlus membership / rewards
+net.oneplus.forums|safe|Store & Promotions|rec,max|OnePlus Community|Forum app
+com.oneplus.store|safe|Store & Promotions|rec,max|OnePlus Store|OnePlus shop app
+com.heytap.browser|safe|Browser & Search|rec,max|HeyTap Browser|Browser with news feed
+com.oppo.quicksearchbox|caution|Browser & Search|max|Global Search|Swipe-down search; launcher search falls back or stops
+com.heytap.pictorial|safe|Customisation|rec,max|Lock Screen Magazine|Rotating lock-screen wallpapers / content
+com.heytap.colorfulengine|caution|Customisation|max|Colorful Engine|Live / AI wallpaper engine
+com.oplus.themestore|caution|Customisation|-|Theme Store|Themes, icons and wallpapers stop working
+com.coloros.video|safe|Media & Content|rec,max|Video Player|Stock video player
+andes.oplus.documentsreader|safe|Media & Content|rec,max|Documents Reader|Office / PDF viewer
+com.coloros.childrenspace|safe|Tools|rec,max|Kid Space|Children mode
+com.coloros.operationManual|safe|Tools|rec,max|User Manual|Built-in user guide
+com.oplus.upgradeguide|safe|Updates|rec,max|Upgrade Guide|Post-update tutorial screens
+com.tencent.soter.soterserver|safe|Ecosystem|rec,max|Tencent SOTER|WeChat fingerprint payment (CN only)
+com.oplus.eid|safe|Ecosystem|rec,max|eID|CN electronic identity (unused outside China)
+com.coloros.compass2|safe|Tools|max|Compass|Compass app
+com.coloros.systemclone|safe|Tools|max|System Cloner|Second-space / cloned system
+com.coloros.floatassistant|safe|Tools|max|Floating Ball|Assistive floating ball
+com.coloros.smartsidebar|caution|Tools|max|Smart Sidebar|Edge panel
+com.coloros.translate|safe|Tools|max|Translate|Translation app
+com.coloros.ocrscanner|safe|Tools|max|Scanner|Document scanner
+com.oneplus.brickmode|safe|Tools|max|Zen Mode|OnePlus Zen Mode
+com.oplus.riderMode|safe|Tools|max|Rider Mode|Riding mode
+com.oplus.consumerIRApp|safe|Tools|max|IR Remote|Infrared remote control
+net.oneplus.widget|caution|Tools|max|OnePlus Widgets|Stock widgets (clock, weather...)
+com.oneplus.backuprestore|caution|Tools|max|Backup & Restore|OnePlus local backup
+com.android.devicediagnostics|safe|Tools|max|Device Diagnostics|Hardware self-test
+com.oplus.games|caution|Gaming|max|Games / Game Assistant|Game toolbox and game mode tweaks
+com.heytap.accessory|caution|Ecosystem|max|Accessories|Needed for some earbud / watch pairing
+com.heytap.mydevices|caution|Ecosystem|max|My Devices|Connected-device hub
+com.oplus.securepay|caution|Tools|max|Payment Protection|Secure payment environment
+com.oplus.melody|caution|Ecosystem|-|HeyMelody|Needed for OnePlus/OPPO earbud settings
+com.oneplus.oshare|caution|Ecosystem|-|OnePlus Share|Nearby sharing with OPPO/OnePlus devices
+com.oplus.ambient.livealert|caution|Smart Services|-|Live Alerts|Live activity pills / alerts
+com.oplus.pantanal.ums|expert|Smart Services|-|Pantanal|Fluid Cloud / live alerts; can break notifications
+com.heytap.htms|expert|Ecosystem|-|HeyTap Mobile Services|Core HeyTap framework used by many apps
+com.oneplus.account|expert|Ecosystem|-|OnePlus Account|Account sign-in for cloud, themes, community
+com.oplus.phonemanager|expert|System Services|-|Phone Manager|Security / cleanup centre
+com.oplus.deepthinker|expert|System Services|-|DeepThinker|Intelligence engine also used for battery/performance scheduling
+com.oplus.atlas|expert|System Services|-|Atlas|System service used by audio/system features
+
+# ---------------- Updates ----------------
+com.oplus.sau|caution|Updates|max|System App Updater|Silently updates preloaded apps
+com.oplus.sauhelper|caution|Updates|max|SAU Helper|Helper for silent app updates
+com.oplus.romupdate|caution|Updates|-|ROM Config Update|Cloud config pushes (feature flags / app rules)
+com.oplus.cota|caution|Updates|-|Carrier OTA|Carrier customisation updates
+com.oplus.apprecover|caution|Updates|-|App Recover|Reinstalls removed preloads
+com.oplus.ota|expert|Updates|-|System Update|You will stop receiving OTA updates
+
+# ---------------- AI ----------------
+com.oplus.aiassistant|safe|AI|ai,max|OnePlus AI Assistant|AI assistant / Mind Space features
+com.oplus.aiwriter|safe|AI|ai,max|AI Writer|AI writing tools
+com.coloros.colordirectservice|safe|AI|ai,max|Screen Recognition|On-screen text / image recognition
+com.oplus.aimemory|caution|AI|ai,max|AI Memory|Stores personal context for AI features
+com.oplus.aiunit|caution|AI|ai|AI Unit|AI engine used by Gallery AI edits, Notes summaries
+com.oplus.obrain|caution|AI|ai|OBrain|On-device AI model service
+com.oplus.matrix|caution|AI|ai|Matrix|AI service component
+com.aiunit.aon|caution|AI|ai|AI Always-On|Attention / gesture detection for AI features
+com.oplus.voice.crs|caution|AI|ai|Voice CRS|Voice recognition service
+com.google.android.apps.bard|safe|AI|ai,gapps|Gemini|Gemini assistant app
+com.google.android.apps.googleassistant|safe|AI|ai,gapps|Assistant|Assistant shortcut app
+com.android.hotwordenrollment.okgoogle|safe|AI|ai,max|Ok Google Enrollment|Hotword voice-match setup
+com.android.hotwordenrollment.xgoogle|safe|AI|ai,max|Hotword Enrollment|Hotword voice-match setup
+com.google.android.aicore|caution|AI|ai|Google AICore|Gemini Nano runtime (smart replies, summaries)
+com.google.android.as|caution|AI|ai|Android System Intelligence|Live Caption, smart text selection, app suggestions stop
+com.google.android.as.oss|caution|AI|ai|Private Compute Services|Backend for System Intelligence features
+
+# ---------------- Google extras ----------------
+com.google.android.apps.tachyon|safe|Google|gapps,max|Google Meet|Video calling
+com.google.android.apps.youtube.music|safe|Google|gapps,max|YouTube Music|Music app
+com.google.android.videos|safe|Google|gapps,max|Google TV|Movies app
+com.google.android.apps.subscriptions.red|safe|Google|gapps,max|Google One|Storage subscription app
+com.google.android.apps.magazines|safe|Google|gapps,max|Google News|News app
+com.google.android.apps.restore|safe|Google|gapps,max|Setup Restore|Only used during first setup
+com.google.ambient.streaming|safe|Google|gapps,max|Ambient Streaming|Cross-device app streaming
+com.google.android.apps.docs|safe|Google|gapps|Google Drive|Drive app
+com.google.android.keep|safe|Google|gapps|Google Keep|Notes app
+com.google.ar.lens|safe|Google|gapps|Google Lens|Lens app
+com.google.ar.core|safe|Google|gapps|ARCore|AR services
+com.google.android.apps.nbu.files|safe|Google|gapps|Files by Google|Second file manager
+com.google.android.apps.safetyhub|caution|Google|gapps|Personal Safety|Car-crash / emergency features
+com.google.android.gms.location.history|caution|Google|gapps|Timeline|Location history stops recording
+com.google.android.apps.photos|caution|Google|gapps|Google Photos|Photos backup
+com.google.android.youtube|caution|Google|gapps|YouTube|YouTube app
+com.google.android.apps.work.clouddpc|caution|Google|max|Android Device Policy|Needed for work profiles / managed devices
+com.google.android.googlequicksearchbox|caution|Google|-|Google App|Search, Discover and Assistant entry points
+com.google.android.projection.gearhead|caution|Google|-|Android Auto|Needed for Android Auto
+com.google.android.apps.wellbeing|caution|Google|-|Digital Wellbeing|Screen time and bedtime mode stop working
+com.google.android.apps.walletnfcrel|caution|Google|-|Google Wallet|Tap to pay stops working
+
+# ---------------- CN preloads on Global builds ----------------
+com.UCMobile|safe|CN Preloads|cnpre,max|UC Browser|Chinese preload (my_preload)
+com.quark.browser|safe|CN Preloads|cnpre,max|Quark Browser|Chinese preload (my_preload)
+com.baidu.searchbox|safe|CN Preloads|cnpre,max|Baidu|Chinese preload (my_preload)
+com.baidu.BaiduMap|safe|CN Preloads|cnpre,max|Baidu Maps|Chinese preload (my_preload)
+com.ss.android.ugc.aweme|safe|CN Preloads|cnpre,max|Douyin|Chinese preload (my_preload)
+com.ss.android.article.news|safe|CN Preloads|cnpre,max|Toutiao|Chinese preload (my_preload)
+com.smile.gifmaker|safe|CN Preloads|cnpre,max|Kuaishou|Chinese preload (my_preload)
+com.sina.weibo|safe|CN Preloads|cnpre,max|Weibo|Chinese preload (my_preload)
+com.xingin.xhs|safe|CN Preloads|cnpre,max|RedNote (Xiaohongshu)|Chinese preload (my_preload)
+tv.danmaku.bili|safe|CN Preloads|cnpre,max|Bilibili|Chinese preload (my_preload)
+com.qiyi.video|safe|CN Preloads|cnpre,max|iQIYI|Chinese preload (my_preload)
+com.eg.android.AlipayGphone|safe|CN Preloads|cnpre,max|Alipay|Chinese preload (my_preload)
+com.taobao.taobao|safe|CN Preloads|cnpre,max|Taobao|Chinese preload
+com.taobao.idlefish|safe|CN Preloads|cnpre,max|Xianyu|Chinese preload (my_preload)
+com.xunmeng.pinduoduo|safe|CN Preloads|cnpre,max|Pinduoduo|Chinese preload (my_preload)
+ctrip.android.view|safe|CN Preloads|cnpre,max|Trip.com (Ctrip)|Chinese preload (my_preload)
+com.tongcheng.android|safe|CN Preloads|cnpre,max|Tongcheng Travel|Chinese preload (my_preload)
+com.dragon.read|safe|CN Preloads|cnpre,max|Fanqie Novels|Chinese preload (my_preload)
+com.phoenix.read|safe|CN Preloads|cnpre,max|Hongguo Short Drama|Chinese preload (my_preload)
+com.xs.fm|safe|CN Preloads|cnpre,max|Tomato Listening|Chinese preload (my_preload)
+
+# ---------------- AOSP extras ----------------
+com.android.egg|safe|System Extras|rec,max|Android Easter Egg|Version easter egg
+com.android.bookmarkprovider|safe|System Extras|rec,max|Bookmark Provider|Unused bookmark provider
+com.android.dreams.basic|safe|System Extras|max|Basic Daydreams|Screensaver
+com.android.bips|safe|System Extras|max|Default Print Service|Built-in printing
+com.android.virtualization.terminal|safe|System Extras|max|Linux Terminal|Android Linux VM terminal
+com.android.printspooler|caution|System Extras|-|Print Spooler|All printing stops working
+com.android.wallpaper.livepicker|caution|System Extras|-|Live Wallpaper Picker|Live wallpapers can't be set
+com.android.stk|caution|System Extras|-|SIM Toolkit|Carrier SIM menus
+com.google.android.apps.messaging|expert|Google|-|Google Messages|Default SMS app on Global builds

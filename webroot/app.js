@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -70,6 +70,7 @@ const S = {
   iconOK: false,
   view: "home",
   f: { type: "all", state: "any", known: false, sort: "name", q: "", profile: null },
+  ns: { st: {}, apps: [], set: new Set() },
   rendered: 0,
   list: [],
 };
@@ -121,6 +122,7 @@ function applyInit(sec) {
     S.profiles.push({ id, name, desc: "Custom profile", pkgs: new Set((list || "").split(",").filter(Boolean)), kind: "custom" });
   }
   S.ops = (sec.OPS || []).map((l) => { const [op, action, ok, label] = l.split("\t"); return { op, action, ok: Number(ok) || 0, label }; });
+  applyNs(sec.NOSLEEP || []);
   applyApps(sec);
 }
 
@@ -155,7 +157,7 @@ function applyApps(sec) {
   for (const p of [...S.selected]) if (!apps.has(p)) S.selected.delete(p);
 }
 
-const label = (a) => S.labels[a.pkg] || a.cat?.name || a.pkg.split(".").pop();
+const label = (a) => S.labels[a.pkg] || a.cat?.name || KNOWN_NAMES[a.pkg] || a.pkg.split(".").pop();
 const isBloat = (a) => !!a.cat && a.status === "active" && !a.prot;
 const isOff = (a) => a.status !== "active";
 
@@ -231,13 +233,15 @@ async function loadLabels() {
 
 // ------------------------------------------------------------------ navigation
 function go(view) {
-  if (!["home", "apps", "profiles", "backup", "tools"].includes(view)) view = "home";
+  if (!["home", "apps", "profiles", "nosleep", "backup", "tools"].includes(view)) view = "home";
   S.view = view;
   for (const v of $$(".view")) v.hidden = v.dataset.view !== view;
   for (const b of $$(".tabbar button")) b.classList.toggle("on", b.dataset.tab === view);
   history.replaceState(null, "", "#" + view);
   if (view === "apps") renderList(true);
   if (view === "profiles") renderProfiles();
+  if (view === "nosleep") { renderNoSleep(); nsRefresh(); }
+  nsPoll(view === "nosleep");
   updateSelBar();
   window.scrollTo({ top: 0 });
 }
@@ -248,6 +252,7 @@ function renderAll() {
   renderTools();
   if (S.view === "apps") renderList(true);
   if (S.view === "profiles") renderProfiles();
+  if (S.view === "nosleep") renderNoSleep();
   updateSelBar();
 }
 
@@ -258,7 +263,7 @@ function renderHeader() {
   const chip = (k, v) => (v ? `<span class="chip"><b>${esc(k)}</b>${esc(v)}</span>` : "");
   $("#devChips").innerHTML =
     chip("Device", i.model) + chip("ROM", i.rom) + chip("Region", i.region !== "?" ? i.region : "") +
-    chip("Android", i.android) + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
+    chip("Android", i.android) + chip("Catalog", i.catalog === "cn" ? "COS CN" : "COS GLO") + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
   $("#aboutVer").textContent = "v" + VERSION;
   $("#expDir").textContent = (i.userdir || "/sdcard/debloater") + "/exports";
   $("#impDir").textContent = (i.userdir || "/sdcard/debloater") + "/import";
@@ -330,7 +335,7 @@ function rowHtml(a) {
   return `<div class="app-row${S.selected.has(a.pkg) ? " sel" : ""}${isOff(a) ? " dim" : ""}" data-p="${esc(a.pkg)}">
     <div class="cbx"></div><div class="ava">${icon}</div>
     <div class="app-txt"><div class="app-name">${esc(nm)}</div><div class="app-pkg">${esc(a.pkg)}</div>${desc ? `<div class="app-desc">${esc(desc)}</div>` : ""}</div>
-    <div class="badges">${statusBadge}${risk}</div></div>`;
+    <div class="badges">${statusBadge}${S.ns.set.has(a.pkg) ? `<span class="badge ns">no sleep</span>` : ""}${risk}</div></div>`;
 }
 
 function renderList(reset) {
@@ -400,6 +405,12 @@ function profStats(p) {
 }
 
 function renderProfiles() {
+  const i = S.info;
+  const name = (r) => (r === "cn" ? "COS CN (China)" : "COS GLO (Global / OxygenOS)");
+  $("#romSub").textContent = i.catalog_setting === "auto" || !i.catalog_setting
+    ? `${name(i.catalog)} · auto-detected from region ${i.region || "?"}`
+    : `${name(i.catalog)} · set manually (this phone looks ${i.catalog_auto === "cn" ? "CN" : "Global"})`;
+  for (const b of $$("#segRom button")) b.classList.toggle("on", b.dataset.v === (i.catalog_setting || "auto"));
   const box = $("#profList");
   box.innerHTML = S.profiles.map((p, i) => {
     const st = profStats(p);
@@ -736,6 +747,7 @@ function wire() {
     buttons: [
       { label: "Clear selection", onClick: () => { S.selected.clear(); renderList(true); updateSelBar(); } },
       { label: "Export", onClick: async () => showExportResult(await eng(["export", "--label", "selection", ...S.selected])) },
+      { label: "Keep awake (No Sleep)", onClick: () => nsAddDialog([...S.selected]) },
       { label: "Save as profile", cls: "primary", onClick: () => saveProfileDialog([...S.selected]) },
     ],
   });
@@ -747,6 +759,20 @@ function wire() {
     if (p) profileAction(p, b.dataset.pa);
   };
   $("#btnSaveProfile").onclick = () => saveProfileDialog([...S.selected]);
+
+  // catalog switch
+  $("#segRom").onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b || b.classList.contains("on")) return;
+    const r = await eng(["config", "set", "rom", b.dataset.v]);
+    if (!r.stdout.includes("OK")) return toast("Could not change catalog");
+    S.f.profile = null;
+    await reload();
+    renderProfiles();
+    toast(`Catalog: ${S.info.catalog === "cn" ? "COS CN" : "COS GLO"}`);
+  };
+
+  // no sleep
+  wireNoSleep();
 
   // backup
   $("#btnExportMine").onclick = async () => showExportResult(await eng(["export"]));
@@ -804,6 +830,210 @@ function wire() {
       const ta = document.createElement("textarea"); ta.value = r.stdout; document.body.append(ta); ta.select();
       try { document.execCommand("copy"); toast("Copied"); } catch { toast("Copy failed"); }
       ta.remove();
+    }
+  };
+}
+
+// ------------------------------------------------------------------ No Sleep
+const NS_SUGGEST = [
+  "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thunderdog.challegram", "org.thoughtcrime.securesms",
+  "com.discord", "com.facebook.orca", "com.instagram.android", "com.viber.voip", "com.tencent.mm", "com.tencent.mobileqq",
+  "com.google.android.gm", "com.microsoft.office.outlook", "com.microsoft.teams", "com.Slack", "com.google.android.apps.messaging",
+  "io.homeassistant.companion.android", "io.heckel.ntfy", "com.tailscale.ipn", "com.google.android.gms",
+];
+const KNOWN_NAMES = {
+  "com.whatsapp": "WhatsApp", "com.whatsapp.w4b": "WhatsApp Business", "org.telegram.messenger": "Telegram",
+  "org.thunderdog.challegram": "Telegram X", "org.thoughtcrime.securesms": "Signal", "com.discord": "Discord",
+  "com.facebook.orca": "Messenger", "com.instagram.android": "Instagram", "com.viber.voip": "Viber", "com.tencent.mm": "WeChat",
+  "com.tencent.mobileqq": "QQ", "com.google.android.gm": "Gmail", "com.microsoft.office.outlook": "Outlook",
+  "com.microsoft.teams": "Teams", "com.Slack": "Slack", "com.google.android.apps.messaging": "Google Messages",
+  "io.homeassistant.companion.android": "Home Assistant", "io.heckel.ntfy": "ntfy", "com.tailscale.ipn": "Tailscale",
+  "com.google.android.gms": "Google Play services",
+};
+const NS_PHASE = {
+  day: ["Daytime: apps are kept awake", "Optimised and Aggressive apps are running"],
+  charging: ["Bedtime, but charging", "Optimised apps stay awake while on the charger"],
+  bedtime: ["Bedtime: saving battery", "Optimised apps sleep normally · Aggressive apps stay awake"],
+  lowbat: ["Battery low: Optimised paused", "Aggressive apps stay awake · resumes when charged"],
+  off: ["No Sleep is off", "All apps use the normal ColorOS battery rules"],
+};
+const hhmm = (v) => { v = String(v || "").padStart(4, "0"); return `${v.slice(0, 2)}:${v.slice(2, 4)}`; };
+const mins = (v) => { v = String(v || "0").padStart(4, "0"); return Number(v.slice(0, 2)) * 60 + Number(v.slice(2, 4)); };
+
+function applyNs(lines) {
+  const st = {}, apps = [];
+  for (const l of lines) {
+    const f = l.split("|");
+    if (f[0] === "S") { const i = f[1].indexOf("="); st[f[1].slice(0, i)] = f[1].slice(i + 1); }
+    else if (f[0] === "N") apps.push({ pkg: f[1], mode: f[2], applied: f[3] === "1", running: f[4] === "1", frozen: f[5] === "1", revived: Number(f[6]) || 0 });
+  }
+  S.ns = { st, apps, set: new Set(apps.map((a) => a.pkg)) };
+}
+
+async function nsRefresh() {
+  const r = await eng(["nosleep", "webdump"]);
+  if (!r.stdout.includes("S|")) return;
+  applyNs(r.stdout.split("\n").map((x) => x.trim()).filter(Boolean));
+  if (S.view === "nosleep") renderNoSleep();
+}
+
+function nsPoll(on) {
+  clearInterval(nsPoll._t);
+  if (on) nsPoll._t = setInterval(() => { if (!document.hidden && $("#modal").hidden) nsRefresh(); }, 15000);
+}
+
+function nsLabel(p) {
+  const a = S.apps.get(p);
+  return S.labels[p] || (a ? label(a) : KNOWN_NAMES[p] || p.split(".").pop());
+}
+
+function renderNoSleep() {
+  const st = S.ns.st;
+  const on = st.on !== "0";
+  const [t1, t2] = NS_PHASE[st.phase] || NS_PHASE.off;
+  $("#nsPhase").textContent = t1;
+  const bat = st.battery ? ` · Battery ${st.battery}%${st.charging === "1" ? " ⚡" : ""}` : "";
+  const watcher = S.ns.apps.length ? (st.daemon === "1" ? " · watcher running" : " · watcher stopped") : "";
+  $("#nsPhaseSub").textContent = `${t2}${bat}${watcher}`;
+  $("#nsOn").checked = on;
+
+  // 24 h timeline: awake window + now marker
+  const s = mins(st.start || "0700"), e = mins(st.end || "2200"), pct = (m) => (m / 1440) * 100;
+  const d1 = $("#nsDay"), d2 = $("#nsDay2");
+  if (s < e) { d1.style.left = pct(s) + "%"; d1.style.width = pct(e - s) + "%"; d2.style.width = "0"; }
+  else { d1.style.left = pct(s) + "%"; d1.style.width = pct(1440 - s) + "%"; d2.style.left = "0"; d2.style.width = pct(e) + "%"; }
+  $("#nsNow").style.left = pct(mins(st.now || "0")) + "%";
+
+  if (document.activeElement !== $("#nsStart")) $("#nsStart").value = hhmm(st.start || "0700");
+  if (document.activeElement !== $("#nsEnd")) $("#nsEnd").value = hhmm(st.end || "2200");
+  $("[data-ns=ns_charge]").checked = st.charge !== "0";
+  $("#nsLowbat").value = ["0", "10", "15", "20", "25", "30"].includes(st.lowbat) ? st.lowbat : "15";
+
+  const box = $("#nsList");
+  if (!S.ns.apps.length) {
+    box.innerHTML = `<div class="ns-empty">No apps yet. Add messaging, mail or smart-home apps that must deliver notifications on time.</div>`;
+    return;
+  }
+  box.innerHTML = S.ns.apps.map((a) => {
+    const nm = nsLabel(a.pkg);
+    const letter = esc(nm.charAt(0).toUpperCase());
+    const icon = S.iconOK ? `<img loading="lazy" src="ksu://icon/${esc(a.pkg)}" alt="" onerror="this.replaceWith(document.createTextNode('${letter}'))"/>` : letter;
+    const awake = a.applied && on;
+    const tags = [
+      `<span class="ns-tag ${awake ? "awake" : "asleep"}">${awake ? "awake" : "sleeping"}</span>`,
+      `<span class="ns-tag">${a.running ? "running" : "not running"}</span>`,
+      a.frozen ? `<span class="ns-tag frozen">frozen</span>` : "",
+    ].join("");
+    return `<div class="ns-row" data-p="${esc(a.pkg)}">
+      <div class="ava">${icon}</div>
+      <div class="app-txt"><div class="app-name">${esc(nm)}</div><div class="app-pkg">${esc(a.pkg)}</div><div class="ns-tags">${tags}</div></div>
+      <div class="ns-ctrl">
+        <div class="seg"><button data-m="opt" class="${a.mode === "opt" ? "on" : ""}">Optimised</button><button data-m="agg" class="${a.mode === "agg" ? "on agg" : ""}">Aggressive</button></div>
+        <div class="ns-acts"><button data-a="settings">Battery settings</button><button data-a="remove">Remove</button></div>
+      </div></div>`;
+  }).join("");
+}
+
+async function nsSet(key, val) {
+  const r = await eng(["nosleep", "set", key, String(val)]);
+  if (!r.stdout.includes("OK")) { toast((r.stdout || r.stderr).replace(/^E /, "").trim() || "Could not save"); return false; }
+  await nsRefresh();
+  return true;
+}
+
+function confirmAggressive(pkgs, then) {
+  modal({
+    title: "Aggressive mode",
+    body: `<p>${pkgs.length === 1 ? esc(nsLabel(pkgs[0])) + " stays" : pkgs.length + " apps stay"} awake <b>24/7</b>, including overnight. The watcher also lowers its memory-kill priority.</p>
+      <p class="muted">Uses more battery than Optimised. Best for a few apps that must never miss a message.</p>`,
+    buttons: [{ label: "Cancel" }, { label: "Use Aggressive", cls: "danger", onClick: then }],
+  });
+}
+
+function nsAddDialog(preselect = []) {
+  const chosen = new Set(preselect.filter((p) => S.apps.has(p) && !S.ns.set.has(p)));
+  const all = [...S.apps.values()].filter((a) => a.status === "active" && !S.ns.set.has(a.pkg));
+  const sugg = NS_SUGGEST.filter((p) => all.some((a) => a.pkg === p));
+  let showSys = false, q = "";
+  const body = document.createElement("div");
+  body.innerHTML = `<div class="pick-tools">
+      ${sugg.length ? `<div class="muted">Suggested on this phone</div><div class="pick-sugg" id="pkSugg"></div>` : ""}
+      <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="pkQ" type="search" placeholder="Search apps" autocomplete="off"/></div>
+      <label class="toggle"><input type="checkbox" id="pkSys"/><span></span>Show system apps</label>
+    </div>
+    <div class="pick-list" id="pkList"></div>
+    <div class="mode-pick">
+      <label><input type="radio" name="pkMode" value="opt" checked/><span><b>Optimised</b><small>Awake ${hhmm(S.ns.st.start || "0700")}–${hhmm(S.ns.st.end || "2200")}, sleeps at bedtime</small></span></label>
+      <label><input type="radio" name="pkMode" value="agg"/><span><b>Aggressive</b><small>Awake 24/7, more battery</small></span></label>
+    </div>`;
+  const m = modal({
+    title: "Keep apps awake", body,
+    buttons: [{ label: "Cancel" }, { label: "Add", cls: "primary", id: "pkAdd", keepOpen: true, onClick: async () => {
+      const pkgs = [...chosen];
+      if (!pkgs.length) return toast("Pick at least one app");
+      const mode = $("input[name=pkMode]:checked").value;
+      const go2 = async () => {
+        m.close();
+        const r = await eng(["nosleep", "add", mode, ...pkgs]);
+        const ok = r.stdout.split("\n").filter((l) => /\tok\t/.test(l)).length;
+        await nsRefresh();
+        if (S.view === "apps") renderList(true);
+        toast(ok ? `${ok} app(s) kept awake` : "Nothing added");
+      };
+      if (mode === "agg") { m.close(); confirmAggressive(pkgs, go2); } else go2();
+    } }],
+  });
+  const draw = () => {
+    const qs = q.toLowerCase();
+    const list = all.filter((a) => (showSys || !a.sys || chosen.has(a.pkg) || NS_SUGGEST.includes(a.pkg))
+      && (!qs || a.pkg.toLowerCase().includes(qs) || label(a).toLowerCase().includes(qs)))
+      .sort((x, y) => (chosen.has(y.pkg) - chosen.has(x.pkg)) || label(x).localeCompare(label(y)));
+    $("#pkList").innerHTML = list.slice(0, 250).map((a) => `<div class="pick-row${chosen.has(a.pkg) ? " sel" : ""}" data-p="${esc(a.pkg)}">
+      <div class="cbx"></div><div class="app-txt"><div class="app-name">${esc(label(a))}</div><div class="app-pkg">${esc(a.pkg)}</div></div></div>`).join("")
+      || `<div class="ns-empty">No apps match.</div>`;
+    if ($("#pkSugg")) $("#pkSugg").innerHTML = sugg.map((p) => `<button data-p="${esc(p)}" class="${chosen.has(p) ? "on" : ""}">${esc(nsLabel(p))}</button>`).join("");
+    $("#pkAdd").textContent = chosen.size ? `Add ${chosen.size}` : "Add";
+  };
+  const toggle = (p) => { if (chosen.has(p)) chosen.delete(p); else chosen.add(p); draw(); };
+  $("#pkList").onclick = (e) => { const r = e.target.closest(".pick-row"); if (r) toggle(r.dataset.p); };
+  if ($("#pkSugg")) $("#pkSugg").onclick = (e) => { const b = e.target.closest("button"); if (b) toggle(b.dataset.p); };
+  $("#pkQ").oninput = (e) => { q = e.target.value; draw(); };
+  $("#pkSys").onchange = (e) => { showSys = e.target.checked; draw(); };
+  draw();
+}
+
+function wireNoSleep() {
+  $("#btnNsAdd").onclick = () => nsAddDialog();
+  $("#nsOn").onchange = async (e) => {
+    const on = e.target.checked;
+    if (!(await nsSet("ns_on", on ? 1 : 0))) e.target.checked = !on;
+    else toast(on ? "No Sleep on" : "No Sleep off · battery settings restored");
+  };
+  const timeSet = (id, key) => ($(id).onchange = async (e) => {
+    const v = e.target.value.replace(":", "");
+    if (/^\d{4}$/.test(v) && (await nsSet(key, v))) toast("Schedule saved");
+  });
+  timeSet("#nsStart", "ns_start");
+  timeSet("#nsEnd", "ns_end");
+  $("[data-ns=ns_charge]").onchange = (e) => nsSet("ns_charge", e.target.checked ? 1 : 0);
+  $("#nsLowbat").onchange = (e) => nsSet("ns_lowbat", e.target.value);
+  $("#nsList").onclick = async (e) => {
+    const row = e.target.closest(".ns-row"); if (!row) return;
+    const p = row.dataset.p;
+    const mb = e.target.closest("button[data-m]");
+    if (mb && !mb.classList.contains("on")) {
+      const setMode = async () => { await eng(["nosleep", "add", mb.dataset.m, p]); await nsRefresh(); toast(mb.dataset.m === "agg" ? "Aggressive: awake 24/7" : "Optimised: sleeps at bedtime"); };
+      if (mb.dataset.m === "agg") confirmAggressive([p], setMode); else setMode();
+      return;
+    }
+    const ab = e.target.closest("button[data-a]");
+    if (ab?.dataset.a === "remove") {
+      await eng(["nosleep", "remove", p]);
+      await nsRefresh();
+      toast("Removed · original battery settings restored");
+    } else if (ab?.dataset.a === "settings") {
+      const r = await exec(`am start --user 0 -a android.settings.APPLICATION_DETAILS_SETTINGS -d ${q("package:" + p)}`);
+      if (r.code !== 0 && !/Starting/.test(r.stdout)) toast("Could not open settings");
     }
   };
 }
