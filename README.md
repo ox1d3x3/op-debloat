@@ -120,6 +120,16 @@ Upgrading from v0.x? Your old `disabled.list` is migrated automatically, so thos
 
 `data/catalog-cn.tsv` (COS CN) and `data/catalog-glo.tsv` (COS GLO / OxygenOS) hold one line per package: `package|risk|category|profiles|name|description`. Risk is `safe`, `caution` or `expert`. Profiles per catalog are defined in `data/profiles.conf` (`rom|id|name|description`). PRs with package findings from your device are welcome.
 
+## Releasing (maintainers)
+
+Releases are published automatically by `.github/workflows/release.yml`:
+
+1. Bump `version` / `versionCode` in `module.prop` and `update.json`, and update `VER` in `bin/debloater` and `VERSION` in `webroot/app.js`.
+2. Add a `## vX.Y.Z - Title` section at the top of `CHANGELOG.md`.
+3. Merge to `main`.
+
+The workflow checks that everything matches, builds `OP-Debloater-vX.Y.Z.zip`, publishes release `vX.Y.Z` with that changelog section as the notes, and confirms the `update.json` link downloads. It refuses to release if anything would break in-app updates (version mismatch, a `/` in the module name, versionCode not increasing, script syntax errors). A version that already has a release is skipped.
+
 ## Disclaimer
 
 Provided as is. Removing system apps can break features. Everything here is reversible, but always keep a way to recover your phone (full OTA, fastboot or a backup).

@@ -1,0 +1,167 @@
+name: Release module
+
+# Publishes a GitHub release automatically when the module version changes on main.
+#   1. Bump version / versionCode in module.prop and update.json
+#   2. Add a "## vX.Y.Z - Title" section at the top of CHANGELOG.md
+#   3. Merge to main -> this workflow checks everything, builds
+#      OP-Debloater-vX.Y.Z.zip and publishes release vX.Y.Z with the changelog
+#      section as release notes. Root managers then see the update via update.json.
+# A version that already has a release is skipped, so re-runs are safe.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - module.prop
+      - update.json
+      - CHANGELOG.md
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        run: |
+          prop() { sed -n "s/^$1=//p" module.prop | tr -d '\r'; }
+          VERSION="$(prop version)"
+          CODE="$(prop versionCode)"
+          NAME="$(prop name)"
+          ZIP="OP-Debloater-${VERSION}.zip"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "Module: $NAME  $VERSION ($CODE)"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $VERSION already exists - nothing to do."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check module before release
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          set -e
+          V="${{ steps.v.outputs.version }}"; C="${{ steps.v.outputs.code }}"; Z="${{ steps.v.outputs.zip }}"
+          fail() { echo "::error::$*"; exit 1; }
+
+          # version format and versionCode
+          echo "$V" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "module.prop version must look like v1.2.3 (got $V)"
+          echo "$C" | grep -Eq '^[0-9]+$' || fail "module.prop versionCode must be a number (got $C)"
+
+          # KernelSU-based managers save updates as "<name>-<version>.zip": no slashes allowed
+          NAME="$(sed -n 's/^name=//p' module.prop)"
+          case "$NAME" in */*|*\\*) fail "module name must not contain / or \\ (breaks in-app updates): $NAME" ;; esac
+          grep -q '^id=debloater_systemless_x1$' module.prop || fail "module id changed - updates would install as a new module"
+
+          # update.json must match module.prop and point at this release's zip
+          UV="$(jq -r .version update.json)"; UC="$(jq -r .versionCode update.json)"; UZ="$(jq -r .zipUrl update.json)"
+          [ "$UV" = "$V" ] || fail "update.json version ($UV) != module.prop ($V)"
+          [ "$UC" = "$C" ] || fail "update.json versionCode ($UC) != module.prop ($C)"
+          [ "$UZ" = "https://github.com/${GITHUB_REPOSITORY}/releases/download/$V/$Z" ] \
+            || fail "update.json zipUrl should be https://github.com/${GITHUB_REPOSITORY}/releases/download/$V/$Z (got $UZ)"
+
+          # versionCode must go up
+          LAST="$(gh release list --limit 1 --json tagName -q '.[0].tagName' || true)"
+          if [ -n "$LAST" ]; then
+            git fetch -q --depth=1 origin "refs/tags/$LAST:refs/tags/$LAST" || true
+            LC="$(git show "$LAST:module.prop" 2>/dev/null | sed -n 's/^versionCode=//p' | tr -d '\r')"
+            [ -z "$LC" ] || [ "$C" -gt "$LC" ] || fail "versionCode $C must be higher than $LAST ($LC)"
+          fi
+
+          # changelog section for this version
+          grep -Eq "^## ${V//./\\.}( |$)" CHANGELOG.md || fail "CHANGELOG.md has no '## $V - ...' section"
+
+          # scripts parse
+          for f in bin/debloater bin/nosleep customize.sh service.sh post-fs-data.sh uninstall.sh action.sh system/bin/debloater; do
+            sh -n "$f" || fail "syntax error in $f"
+          done
+          node --check webroot/app.js || fail "syntax error in webroot/app.js"
+
+          # engine version strings
+          grep -q "^VER=\"${V#v}\"" bin/debloater || fail "bin/debloater VER is not ${V#v}"
+          grep -q "const VERSION = \"${V#v}\";" webroot/app.js || fail "webroot/app.js VERSION is not ${V#v}"
+
+          # data files
+          for f in data/catalog-cn.tsv data/catalog-glo.tsv data/profiles.conf data/protected.txt; do
+            [ -s "$f" ] || fail "missing $f"
+          done
+          bad="$(grep -hv '^#' data/catalog-cn.tsv data/catalog-glo.tsv | grep . | awk -F'|' 'NF!=6' | head -n 3)"
+          [ -z "$bad" ] || fail "catalog lines must have 6 fields: $bad"
+          echo "All checks passed."
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build flashable zip
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          set -e
+          chmod 0755 bin/debloater bin/nosleep system/bin/debloater customize.sh service.sh post-fs-data.sh \
+            uninstall.sh action.sh META-INF/com/google/android/update-binary
+          zip -qr -X "${{ steps.v.outputs.zip }}" META-INF bin data system webroot \
+            module.prop customize.sh service.sh post-fs-data.sh uninstall.sh action.sh
+          unzip -tq "${{ steps.v.outputs.zip }}"
+          unzip -l "${{ steps.v.outputs.zip }}" | tail -n 1
+          sha256sum "${{ steps.v.outputs.zip }}" | tee SHA256.txt
+
+      - name: Release notes from CHANGELOG
+        if: steps.v.outputs.exists == 'false'
+        id: notes
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          # section from "## vX.Y.Z" up to the next "## v"
+          awk -v v="$V" '
+            $0 ~ "^## " v "( |$)" { on = 1; title = $0; next }
+            on && /^## v/ { exit }
+            on { print }
+          ' CHANGELOG.md > section.md
+          TITLE="$(grep -m1 -E "^## ${V//./\\.}( |$)" CHANGELOG.md | sed -E 's/^## //')"
+          {
+            echo "## OP Debloater $TITLE"
+            cat section.md
+            echo
+            echo "### Install / update"
+            echo "- Update in-app from your root manager's module page, or flash \`${{ steps.v.outputs.zip }}\` in SukiSU / KSU Next / KernelSU / APatch / Magisk, then reboot."
+            echo "- Coming from v1.0.0 or v1.1.0: flash this zip once by hand; in-app updates work from v1.1.1 onwards."
+            echo
+            echo "SHA-256: \`$(cut -d' ' -f1 SHA256.txt)\`"
+          } > notes.md
+          echo "title=OP Debloater $TITLE" >> "$GITHUB_OUTPUT"
+          cat notes.md
+
+      - name: Publish release
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          gh release create "${{ steps.v.outputs.version }}" "${{ steps.v.outputs.zip }}" \
+            --target "${GITHUB_SHA}" \
+            --title "${{ steps.notes.outputs.title }}" \
+            --notes-file notes.md \
+            --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check the update link works
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          URL="$(jq -r .zipUrl update.json)"
+          for i in 1 2 3 4 5 6; do
+            code="$(curl -sL -o /dev/null -w '%{http_code}' "$URL")"
+            [ "$code" = 200 ] && { echo "OK: $URL"; exit 0; }
+            sleep 10
+          done
+          echo "::error::update.json zipUrl did not return 200: $URL"; exit 1
