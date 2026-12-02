@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.1.1";
+const VERSION = "1.1.2";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -865,7 +865,7 @@ function applyNs(lines) {
   for (const l of lines) {
     const f = l.split("|");
     if (f[0] === "S") { const i = f[1].indexOf("="); st[f[1].slice(0, i)] = f[1].slice(i + 1); }
-    else if (f[0] === "N") apps.push({ pkg: f[1], mode: f[2], applied: f[3] === "1", running: f[4] === "1", frozen: f[5] === "1", revived: Number(f[6]) || 0 });
+    else if (f[0] === "N") apps.push({ pkg: f[1], mode: f[2], applied: f[3] === "1", running: f[4] === "1", frozen: f[5] === "1", revived: Number(f[6]) || 0, how: f[7] || "", needsOpen: f[8] === "1" });
   }
   S.ns = { st, apps, set: new Set(apps.map((a) => a.pkg)) };
 }
@@ -908,6 +908,7 @@ function renderNoSleep() {
   if (document.activeElement !== $("#nsEnd")) $("#nsEnd").value = hhmm(st.end || "2200");
   $("[data-ns=ns_charge]").checked = st.charge !== "0";
   $("#nsLowbat").value = ["0", "10", "15", "20", "25", "30"].includes(st.lowbat) ? st.lowbat : "15";
+  $("#nsLaunch").value = ["0", "1", "2"].includes(st.launch) ? st.launch : "1";
 
   const box = $("#nsList");
   if (!S.ns.apps.length) {
@@ -923,13 +924,15 @@ function renderNoSleep() {
       `<span class="ns-tag ${awake ? "awake" : "asleep"}">${awake ? "awake" : "sleeping"}</span>`,
       `<span class="ns-tag">${a.running ? "running" : "not running"}</span>`,
       a.frozen ? `<span class="ns-tag frozen">frozen</span>` : "",
+      a.how === "provider" || a.how === "boot" ? `<span class="ns-tag">starts silently</span>`
+        : a.how === "launch" || a.needsOpen ? `<span class="ns-tag">${st.launch === "0" ? "can't auto-start" : st.launch === "2" ? "starts by opening" : "starts when screen off"}</span>` : "",
     ].join("");
     return `<div class="ns-row" data-p="${esc(a.pkg)}">
       <div class="ava">${icon}</div>
       <div class="app-txt"><div class="app-name">${esc(nm)}</div><div class="app-pkg">${esc(a.pkg)}</div><div class="ns-tags">${tags}</div></div>
       <div class="ns-ctrl">
         <div class="seg"><button data-m="opt" class="${a.mode === "opt" ? "on" : ""}">Optimised</button><button data-m="agg" class="${a.mode === "agg" ? "on agg" : ""}">Aggressive</button></div>
-        <div class="ns-acts"><button data-a="settings">Battery settings</button><button data-a="remove">Remove</button></div>
+        <div class="ns-acts">${a.running ? "" : `<button data-a="start">Start now</button>`}<button data-a="settings">Battery settings</button><button data-a="remove">Remove</button></div>
       </div></div>`;
   }).join("");
 }
@@ -1017,6 +1020,9 @@ function wireNoSleep() {
   timeSet("#nsEnd", "ns_end");
   $("[data-ns=ns_charge]").onchange = (e) => nsSet("ns_charge", e.target.checked ? 1 : 0);
   $("#nsLowbat").onchange = (e) => nsSet("ns_lowbat", e.target.value);
+  $("#nsLaunch").onchange = async (e) => {
+    if (await nsSet("ns_launch", e.target.value)) toast({ 0: "Apps are never opened automatically", 1: "Apps open only while the screen is off", 2: "Apps may open briefly at any time" }[e.target.value]);
+  };
   $("#nsList").onclick = async (e) => {
     const row = e.target.closest(".ns-row"); if (!row) return;
     const p = row.dataset.p;
@@ -1027,6 +1033,23 @@ function wireNoSleep() {
       return;
     }
     const ab = e.target.closest("button[data-a]");
+    if (ab?.dataset.a === "start") {
+      ab.disabled = true; ab.textContent = "Starting…";
+      const r = await eng(["nosleep", "start-app", p]);
+      if (/^OK/m.test(r.stdout)) { toast(`${nsLabel(p)} started`); await nsRefresh(); return; }
+      ab.disabled = false; ab.textContent = "Start now";
+      modal({
+        title: `Open ${esc(nsLabel(p))}?`,
+        body: `<p>This app can't be started in the background. It can only start by being opened.</p>
+          <p class="muted">The watcher does this automatically ${S.ns.st.launch === "2" ? "within a minute" : S.ns.st.launch === "0" ? "only if you allow it in the schedule settings" : "the next time the screen is off"}. You can also open it now.</p>`,
+        buttons: [{ label: "Later" }, { label: "Open now", cls: "primary", onClick: async () => {
+          const a = await exec(`cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER ${q(p)} | tail -n 1`);
+          const comp = a.stdout.trim();
+          if (comp.startsWith(p + "/")) await exec(`am start --user 0 -n ${q(comp)}`); else toast("No launcher activity found");
+        } }],
+      });
+      return;
+    }
     if (ab?.dataset.a === "remove") {
       await eng(["nosleep", "remove", p]);
       await nsRefresh();

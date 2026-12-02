@@ -65,7 +65,7 @@ While an app is awake:
 
 A light watcher runs every 60 s (30 s when an Aggressive app is set). It:
 - thaws the app if the system freezes it;
-- restarts it if ColorOS kills it (rate-limited);
+- starts the app if it isn't running. It tries silently first (through the app's content provider, then the boot signal). Apps that can only start by being opened, such as YouTube, are opened and sent back to the home screen. By default that only happens while the screen is off; you can change it to *Any time* or *Never*;
 - for Aggressive apps, lowers the memory-kill priority.
 
 Smart extras:
@@ -100,6 +100,7 @@ debloater config set mode disable
 debloater nosleep add opt com.whatsapp       keep awake (opt = day window, agg = 24/7)
 debloater nosleep remove com.whatsapp        stop and restore original settings
 debloater nosleep set ns_end 2300            bedtime (also ns_start, ns_charge, ns_lowbat, ns_on)
+debloater nosleep start-app com.whatsapp      start an app now (silent methods)
 debloater nosleep status
 ```
 
