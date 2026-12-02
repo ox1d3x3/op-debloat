@@ -125,7 +125,7 @@ Upgrading from v0.x? Your old `disabled.list` is migrated automatically, so thos
 Releases are published automatically by `.github/workflows/release.yml`:
 
 1. Bump `version` / `versionCode` in `module.prop` and `update.json`, and update `VER` in `bin/debloater` and `VERSION` in `webroot/app.js`.
-2. Add a `## vX.Y.Z - Title` section at the top of `CHANGELOG.md`.
+2. Add a `## vX.Y.Z - Title` section at the top of `CHANGELOG.md`, and put the same section (only that one) in `update-changelog.md`. That short file is what root managers show in the update dialog.
 3. Merge to `main`.
 
 The workflow checks that everything matches, builds `OP-Debloater-vX.Y.Z.zip`, publishes release `vX.Y.Z` with that changelog section as the notes, and confirms the `update.json` link downloads. It refuses to release if anything would break in-app updates (version mismatch, a `/` in the module name, versionCode not increasing, script syntax errors). A version that already has a release is skipped.
