@@ -15,6 +15,7 @@ on:
       - module.prop
       - update.json
       - CHANGELOG.md
+      - update-changelog.md
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -86,6 +87,14 @@ jobs:
 
           # changelog section for this version
           grep -Eq "^## ${V//./\\.}( |$)" CHANGELOG.md || fail "CHANGELOG.md has no '## $V - ...' section"
+
+          # short changelog shown by root managers in the update dialog (long ones render blank)
+          UL="$(jq -r .changelog update.json)"
+          [ "$UL" = "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/update-changelog.md" ] \
+            || fail "update.json changelog should point to update-changelog.md (got $UL)"
+          grep -Eq "^## ${V//./\\.}( |$)" update-changelog.md || fail "update-changelog.md must start with the '## $V' section"
+          [ "$(grep -c '^## v' update-changelog.md)" = 1 ] || fail "update-changelog.md must contain only the latest version"
+          [ "$(wc -c < update-changelog.md)" -le 4000 ] || fail "update-changelog.md is too long for the update dialog (max 4000 bytes)"
 
           # scripts parse
           for f in bin/debloater bin/nosleep customize.sh service.sh post-fs-data.sh uninstall.sh action.sh system/bin/debloater; do
