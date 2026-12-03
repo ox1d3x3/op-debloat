@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1120" />
+  <link rel="stylesheet" href="style.css?v=1130" />
 </head>
 <body>
   <div class="app" id="app">
@@ -257,6 +257,13 @@
         </div>
 
         <div class="card">
+          <div class="card-title">Optimise apps</div>
+          <p class="muted">Recompiles all apps the way Android does overnight. Not needed on Android 14+, but handy right after an OTA if apps feel slow. Takes 5–15 minutes; best while charging.</p>
+          <div class="btnrow"><button class="btn primary" id="btnDexopt">Optimise apps</button></div>
+          <p class="muted" id="dexoptLast"></p>
+        </div>
+
+        <div class="card">
           <div class="card-title">Log</div>
           <div class="btnrow"><button class="btn" id="btnLog">Show log</button><button class="btn" id="btnCopyLog">Copy</button></div>
           <pre id="logBox" class="log" hidden></pre>
@@ -302,6 +309,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1120"></script>
+  <script type="module" src="app.js?v=1130"></script>
 </body>
 </html>
