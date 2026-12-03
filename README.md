@@ -38,6 +38,7 @@
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
 - **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
+- **Optimise apps.** One tap recompiles all apps like Android's overnight job. Useful right after an OTA.
 - **Private DNS presets.** AdGuard, AdGuard Family, Mullvad, Cloudflare, Quad9, NextDNS or a custom host.
 - **Fast.** A single `cmd package` call per step. Package state is read once per batch. Jobs run in the background with live progress.
 
@@ -95,6 +96,7 @@ debloater undo                  undo the last removal
 debloater reapply               re-remove apps that came back after an OTA
 debloater export                export removed list
 debloater dns adguard           Private DNS preset (or off / <host>)
+debloater dexopt                optimise (recompile) all apps, like the overnight job; needs charging
 debloater config set mode disable
 
 debloater nosleep add opt com.whatsapp       keep awake (opt = day window, agg = 24/7)

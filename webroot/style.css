@@ -364,3 +364,7 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 /* 6 tabs */
 .tabbar button span { white-space: nowrap; }
 @media (max-width: 380px) { .tabbar button { font-size: 10px; } }
+
+/* v1.1.3: indeterminate progress */
+.progress i.indet { width: 35% !important; animation: indet 1.4s ease-in-out infinite; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }

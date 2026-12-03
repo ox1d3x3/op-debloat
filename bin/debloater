@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.1.2"
+VER="1.1.3"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -513,6 +513,11 @@ cmd_info() {
   echo "userdir=$UDIR"
   echo "dns_mode=$(settings get global private_dns_mode </dev/null 2>/dev/null | cat)"
   echo "dns_host=$(settings get global private_dns_specifier </dev/null 2>/dev/null | cat)"
+  battery_read
+  echo "battery=$BAT"
+  echo "charging=$CHG"
+  echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
+  echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
 }
 
 # ---------------------------------------------------------------- data dumps
@@ -711,12 +716,68 @@ cmd_config() {
 }
 
 # ---------------------------------------------------------------- background jobs (WebUI)
+# ---------------------------------------------------------------- optimise apps (dexopt)
+PSY="${OPD_PSY:-/sys/class/power_supply/battery}"
+battery_read() {
+  BAT="$(cat "$PSY/capacity" 2>/dev/null)"
+  case "$BAT" in ''|*[!0-9]*) BAT=100 ;; esac
+  case "$(cat "$PSY/status" 2>/dev/null)" in Charging|Full) CHG=1 ;; *) CHG=0 ;; esac
+}
+
+# Runs the same background compilation job Android runs overnight (ART Service on
+# Android 14+): recompiles apps with their usage profiles. Useful right after an OTA.
+cmd_dexopt() {
+  force=0; [ "$1" = "--force" ] && force=1
+  battery_read
+  if [ "$CHG" = 0 ] && [ "$force" = 0 ]; then
+    die "Not charging. Plug in the charger, or use --force (takes 5-15 min and uses battery)."
+  fi
+  [ "$BAT" -lt 15 ] && [ "$CHG" = 0 ] && die "Battery below 15%. Charge the phone first."
+  lock
+  t0=$(date +%s)
+  if [ "$MACHINE" = 1 ]; then printf 'T\t0\tOptimise apps\n'
+  else echo "Optimising apps (bg-dexopt-job). This takes 5-15 minutes, keep the phone on..."; fi
+  log "== dexopt start (battery $BAT%, charging $CHG)"
+  out="$(cmd package bg-dexopt-job </dev/null 2>&1 | cat)"
+  rc=$?
+  dt=$(( $(date +%s) - t0 ))
+  msg="$(printf '%s' "$out" | tr '\n\t' '  ' | cut -c1-200)"
+  case "$out" in
+    *Failure*|*Error*|*Exception*|*"Unknown command"*)
+      log "dexopt failed after ${dt}s: $msg"
+      [ "$MACHINE" = 1 ] && printf 'R\tall apps\tfail\t-\t%s\n' "$msg" || echo "[FAIL] $msg"
+      [ "$MACHINE" = 1 ] && printf 'S\t0\t0\t1\n'
+      return 1 ;;
+  esac
+  printf '%s\t%s\n' "$(date +%s)" "$dt" >"$BASE/dexopt.last"
+  log "dexopt done in ${dt}s ${msg:+($msg)}"
+  if [ "$MACHINE" = 1 ]; then
+    printf 'R\tall apps\tok\tdexopt\tfinished in %dm %02ds\n' $((dt / 60)) $((dt % 60))
+    printf 'S\t1\t0\t0\n'
+  else
+    printf 'Done in %dm %02ds\n' $((dt / 60)) $((dt % 60))
+  fi
+}
+
+cmd_dexopt_cancel() {
+  out="$(cmd package cancel-bg-dexopt-job </dev/null 2>&1 | cat)"
+  log "dexopt cancel requested ${out:+($out)}"
+  echo "OK cancel requested"
+}
+
 cmd_job() {
+  [ $# -gt 0 ] || die "Usage: job <command> [args]"
   mkdir -p "$RUN"
   op="$(cat "$RUN/lock/pid" 2>/dev/null)"
   if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then echo "BUSY $op"; return 1; fi
   rm -f "$RUN/job.log" "$RUN/job.done"
-  ( sh "$SELF" -m "$@" >"$RUN/job.log" 2>&1 </dev/null; echo $? >"$RUN/job.done" ) >/dev/null 2>&1 </dev/null &
+  # Start as a separate process, not a ( subshell ): mksh keeps copies of the caller's
+  # stdout inside a backgrounded subshell, so the WebUI call would block until the job ends.
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$SELF" __jobrun "$@" </dev/null >/dev/null 2>&1 &
+  else
+    nohup sh "$SELF" __jobrun "$@" </dev/null >/dev/null 2>&1 &
+  fi
   echo "JOB $!"
 }
 
@@ -841,6 +902,7 @@ Usage: debloater [command] [args]
   parse  <file>                print valid package names found in a file
   profile-save NAME pkg..      save a custom profile
   dns    adguard|family|cloudflare|quad9|mullvad|nextdns|off|<host>
+  dexopt [--force]             optimise (recompile) all apps, like the overnight job; needs charging
   config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
   nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
 Catalog: rom=auto|cn|glo (active: $ROM)
@@ -879,6 +941,9 @@ case "$c" in
   scan-imports)    cmd_scan_imports ;;
   webinit)         cmd_webinit ;;
   job)             cmd_job "$@" ;;
+  __jobrun)        sh "$SELF" -m "$@" >"$RUN/job.log" 2>&1 </dev/null; echo $? >"$RUN/job.done" ;;
+  dexopt|optimise|optimize) cmd_dexopt "$1" ;;
+  dexopt-cancel)   cmd_dexopt_cancel ;;
   job-status)      cmd_job_status "$1" ;;
   dns|--dns)       cmd_dns "$1" ;;
   config)          cmd_config "$@" ;;

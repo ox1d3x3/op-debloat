@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.1.2";
+const VERSION = "1.1.3";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -556,6 +556,44 @@ function confirmRestore(pkgs, title = "Restore apps") {
   });
 }
 
+async function runDexopt(force) {
+  const body = document.createElement("div");
+  body.innerHTML = `<div class="progress"><i id="dxBar" class="indet"></i></div>
+    <p><b id="dxState">Starting…</b></p>
+    <p class="muted" id="dxNote">Compiling apps with their usage profiles. You can keep using the phone; it may get warm.</p>`;
+  const m = modal({ title: "Optimise apps", body, dismissable: false, buttons: [
+    { label: "Stop", keepOpen: true, onClick: async () => { await eng(["dexopt-cancel"]); $("#dxState").textContent = "Stopping…"; } },
+  ] });
+  const start = await eng(["job", "dexopt", ...(force ? ["--force"] : [])]);
+  if (!/JOB \d+/.test(start.stdout)) {
+    $("#dxState").textContent = start.stdout.includes("BUSY") ? "Another operation is running. Try again in a moment." : (start.stderr || start.stdout || "Could not start");
+    m.setButtons([{ label: "Close" }]);
+    return;
+  }
+  const t0 = Date.now();
+  const clock = () => { const el = Math.floor((Date.now() - t0) / 1000); $("#dxState").textContent = `Optimising… ${Math.floor(el / 60)}m ${String(el % 60).padStart(2, "0")}s`; };
+  clock();
+  const timer = setInterval(clock, 1000);
+  let done = false, out = "";
+  while (!done && Date.now() - t0 < 45 * 60 * 1000) {
+    await sleep(3000);
+    const s = await eng(["job-status", "0"]);
+    out = s.stdout;
+    done = /@DONE/.test(out);
+  }
+  clearInterval(timer);
+  const err = (out.match(/^E\t(.*)$/m) || [])[1];
+  const res = out.split("\n").find((l) => l.startsWith("R\t"))?.split("\t") || [];
+  $("#dxBar").style.transition = "none";
+  $("#dxBar").classList.remove("indet");
+  $("#dxBar").style.width = "100%";
+  $("#dxNote").textContent = done ? "Apps will open at full speed from now on." : "";
+  $("#dxState").textContent = !done ? "Still running in the background. Check the log in Tools."
+    : err ? err : res[2] === "ok" ? `Done: ${res[4] || "all apps optimised"}` : `Failed: ${res[4] || "see the log"}`;
+  m.setButtons([{ label: "Close", cls: "primary" }]);
+  await reload();
+}
+
 async function runJob(title, args) {
   const body = document.createElement("div");
   body.innerHTML = `<div class="progress"><i id="pBar"></i></div>
@@ -686,6 +724,8 @@ function renderTools() {
   const host = i.dns_host && i.dns_host !== "null" ? i.dns_host : "";
   const mode = !i.dns_mode || i.dns_mode === "null" || i.dns_mode === "opportunistic" ? "Automatic" : i.dns_mode === "off" ? "Off" : host;
   $("#dnsNow").textContent = `Current: ${mode}`;
+  const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
+  $("#dexoptLast").textContent = last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "Never run from OP Debloater.";
 }
 
 // ------------------------------------------------------------------ wiring
@@ -815,6 +855,19 @@ function wire() {
     const mm = g.stdout.match(/mode=(.*)/), hh = g.stdout.match(/host=(.*)/);
     S.info.dns_mode = mm?.[1]?.trim(); S.info.dns_host = hh?.[1]?.trim();
     renderTools();
+  };
+  $("#btnDexopt").onclick = async () => {
+    const r = await exec(`cat /sys/class/power_supply/battery/status /sys/class/power_supply/battery/capacity 2>/dev/null`);
+    const [status = "", cap = "100"] = r.stdout.trim().split(/\s+/);
+    const charging = /Charging|Full/.test(status);
+    const go = () => runDexopt(!charging);
+    if (charging) return go();
+    if (Number(cap) < 15) return toast("Battery below 15%. Charge the phone first.");
+    modal({
+      title: "Not charging",
+      body: `<p>Optimising takes 5–15 minutes and uses a fair amount of battery (now ${esc(cap)}%). Best done on the charger.</p>`,
+      buttons: [{ label: "Cancel" }, { label: "Run anyway", cls: "primary", onClick: go }],
+    });
   };
   $("#btnLog").onclick = async () => {
     const r = await eng(["log", "300"]);
