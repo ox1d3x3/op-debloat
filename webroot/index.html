@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1130" />
+  <link rel="stylesheet" href="style.css?v=1140" />
 </head>
 <body>
   <div class="app" id="app">
@@ -257,6 +257,13 @@
         </div>
 
         <div class="card">
+          <div class="card-title">Google services (China ROM)</div>
+          <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot (systemless, undone by turning it off and rebooting). Same fix as Coogle / unlock-cn-gms.</small></span>
+            <span class="switch"><input type="checkbox" id="gmsOn" /><i></i></span></label>
+          <p class="muted" id="gmsState">–</p>
+        </div>
+
+        <div class="card">
           <div class="card-title">Optimise apps</div>
           <p class="muted">Recompiles all apps the way Android does overnight. Not needed on Android 14+, but handy right after an OTA if apps feel slow. Takes 5–15 minutes; best while charging.</p>
           <div class="btnrow"><button class="btn primary" id="btnDexopt">Optimise apps</button></div>
@@ -309,6 +316,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1130"></script>
+  <script type="module" src="app.js?v=1140"></script>
 </body>
 </html>

@@ -1,0 +1,80 @@
+#!/system/bin/sh
+# OP Debloater - remove CN GMS restrictions (systemless)
+#
+# China ColorOS declares two system features that put Google Play services and Google
+# apps into a restricted "China" mode:
+#     cn.google.services
+#     com.google.android.feature.services_updater
+# (the same two features Coogle and unlock-cn-gms remove). At post-fs-data, before
+# system_server reads its feature list, this script finds the permission/sysconfig XML
+# files that declare them, writes copies without those two <feature> lines and
+# bind-mounts the copies over the originals. Nothing on the system partitions is
+# changed: turning it off and rebooting brings the original files back.
+
+BASE="/data/adb/op-debloat"
+RUN="$BASE/run"
+OUT="$BASE/gmsfix"
+LIST="$RUN/gmsfix.list"
+LOGF="$BASE/logs/debloater.log"
+ROOT="${OPD_GMS_ROOT:-}"      # test hook: prefix for the scanned paths
+FEAT_RE='cn\.google\.services|com\.google\.android\.feature\.services_updater'
+
+log() { printf '%s gms %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
+
+scan_dirs() {
+  for p in /system /system_ext /product /vendor /odm \
+           /my_product /my_bigball /my_heytap /my_stock /my_region /my_company \
+           /my_preload /my_carrier /my_engineering /my_manifest /my_custom; do
+    for d in "$ROOT$p/etc/permissions" "$ROOT$p/etc/sysconfig"; do
+      [ -d "$d" ] && echo "$d"
+    done
+  done
+}
+
+find_files() {  # every xml declaring one of the features, de-duplicated by real path
+  for d in $(scan_dirs); do
+    grep -lE "$FEAT_RE" "$d"/*.xml 2>/dev/null
+  done | while IFS= read -r f; do readlink -f "$f"; done | sort -u
+}
+
+apply() {
+  mkdir -p "$RUN" "${LOGF%/*}"
+  rm -rf "$OUT"; mkdir -p "$OUT"; : >"$LIST"
+  n=0
+  for f in $(find_files); do
+    dst="$OUT/$(printf '%s' "$f" | tr '/' '_')"
+    # drop only the two <feature .../> elements, keep everything else in the file
+    sed -E 's#<feature[^>]*name="('"$FEAT_RE"')"[^>]*/>##g; s#<feature[^>]*name="('"$FEAT_RE"')"[^>]*>[[:space:]]*</feature>##g' \
+      "$f" >"$dst" 2>/dev/null
+    if [ ! -s "$dst" ] || grep -qE "name=\"($FEAT_RE)\"" "$dst"; then
+      log "skip $f (unexpected format)"; rm -f "$dst"; continue
+    fi
+    chown 0:0 "$dst"; chmod 0644 "$dst"
+    ctx="$(ls -Z "$f" 2>/dev/null | cut -d' ' -f1)"
+    case "$ctx" in u:object_r:*) chcon "$ctx" "$dst" 2>/dev/null ;; *) chcon u:object_r:system_file:s0 "$dst" 2>/dev/null ;; esac
+    if mount -o bind "$dst" "$f" 2>/dev/null; then
+      echo "$f" >>"$LIST"; n=$((n + 1))
+    else
+      log "mount failed for $f"
+    fi
+  done
+  log "CN GMS restriction removed from $n file(s)"
+}
+
+status() {
+  on="$(sed -n 's/^gms_unlock=//p' "$BASE/config" 2>/dev/null | tail -n 1)"
+  feat="$(cmd package has-feature cn.google.services </dev/null 2>/dev/null | cat)"
+  case "$feat" in *true*) restricted=1 ;; *false*) restricted=0 ;; *) restricted="?" ;; esac
+  echo "gms_unlock=${on:-0}"
+  echo "gms_restricted=$restricted"
+  echo "gms_files=$(find_files | grep -c .)"
+  m="$(grep -c . "$LIST" 2>/dev/null)"
+  echo "gms_mounted=${m:-0}"
+}
+
+case "$1" in
+  apply)  apply ;;
+  status) status ;;
+  files)  find_files ;;
+  *)      echo "usage: gmsfix apply|status|files" ;;
+esac

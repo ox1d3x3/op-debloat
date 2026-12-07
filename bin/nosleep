@@ -327,14 +327,25 @@ maintain() {  # pkg mode uid
   done
 }
 
+# ------------------------------------------------------------------ process checks
+# PIDs are reused after a reboot, so "kill -0 pid" alone is not proof that a pid
+# saved on /data still belongs to us: also check the process command line.
+is_ours() {  # pid pattern
+  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  tr '\0' ' ' <"${PROCFS_SELF:-/proc}/$1/cmdline" 2>/dev/null | grep -q "$2"
+}
+
 # ------------------------------------------------------------------ one pass
 tick() {
   mkdir "$RUN/ns.lock" 2>/dev/null || {
     lp="$(cat "$RUN/ns.lock/pid" 2>/dev/null)"
-    if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then return 0; fi
+    # held by a live nosleep process that started less than 5 minutes ago -> skip this round
+    if is_ours "$lp" nosleep && [ "$(stamp_age "$RUN/ns.lock/ts")" -lt 300 ]; then return 0; fi
+    log "lock    stale lock removed (pid ${lp:-?})"
     rm -rf "$RUN/ns.lock"; mkdir "$RUN/ns.lock" 2>/dev/null || return 0
   }
   echo $$ >"$RUN/ns.lock/pid"
+  date +%s >"$RUN/ns.lock/ts"
   phase
   echo "$PHASE" >"$RUN/ns.phase"
   ps_snapshot
@@ -355,18 +366,27 @@ tick() {
 }
 
 # ------------------------------------------------------------------ daemon
+# The watcher is healthy when its pid is really a "nosleep daemon" process and it
+# has beaten (finished a loop) within the last 4 minutes.
 daemon_pid() {
   dp="$(cat "$PIDF" 2>/dev/null)"
-  [ -n "$dp" ] && kill -0 "$dp" 2>/dev/null && { echo "$dp"; return 0; }
+  is_ours "$dp" "nosleep daemon" && { echo "$dp"; return 0; }
   return 1
 }
 
+daemon_healthy() {
+  daemon_pid >/dev/null || return 1
+  [ "$(stamp_age "$RUN/ns.beat")" -lt 240 ]
+}
+
 daemon() {
-  if daemon_pid >/dev/null; then echo "running"; exit 0; fi
+  if daemon_healthy; then echo "running"; exit 0; fi
   echo $$ >"$PIDF"
+  date +%s >"$RUN/ns.beat"
   log "daemon start (pid $$)"
   trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
   while :; do
+    date +%s >"$RUN/ns.beat"
     NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
     NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"; NS_LAUNCH="$(conf_get ns_launch 1)"
     if [ ! -s "$NSL" ] || [ "$NS_ON" != 1 ]; then
@@ -383,11 +403,18 @@ daemon() {
 start_daemon() {
   [ -s "$NSL" ] || return 0
   [ "$(conf_get ns_on 1)" = 1 ] || return 0
-  daemon_pid >/dev/null && return 0
+  daemon_healthy && return 0
+  # alive but stuck (no heartbeat): replace it
+  if dp="$(daemon_pid)"; then
+    log "daemon  pid $dp not responding, restarting"
+    kill "$dp" 2>/dev/null; sleep 1; kill -9 "$dp" 2>/dev/null
+  fi
+  rm -f "$PIDF"
+  # separate process (not a backgrounded subshell, which would keep the caller waiting)
   if command -v setsid >/dev/null 2>&1; then
     setsid sh "$SELF" daemon </dev/null >/dev/null 2>&1 &
   else
-    ( sh "$SELF" daemon </dev/null >/dev/null 2>&1 & )
+    nohup sh "$SELF" daemon </dev/null >/dev/null 2>&1 &
   fi
   sleep 1
 }
@@ -456,13 +483,13 @@ cmd_set() {  # key value
 
 cmd_webdump() {
   # self-heal: the watcher should be running whenever there is something to keep awake
-  if [ -s "$NSL" ] && [ "$NS_ON" = 1 ] && ! daemon_pid >/dev/null; then
+  if [ -s "$NSL" ] && [ "$NS_ON" = 1 ] && ! daemon_healthy; then
     log "watcher was not running, restarting"
     start_daemon
   fi
   phase
   ps_snapshot
-  dp="$(daemon_pid)" || dp=""
+  dp=""; daemon_healthy && dp="$(daemon_pid)"
   echo "S|daemon=${dp:+1}"
   echo "S|pid=$dp"
   echo "S|on=$NS_ON"
@@ -475,6 +502,7 @@ cmd_webdump() {
   echo "S|charging=$CHG"
   echo "S|phase=$PHASE"
   echo "S|now=$(now_hhmm)"
+  echo "S|beat=$(stamp_age "$RUN/ns.beat")"
   while IFS="$TAB" read -r p mode uid added; do
     [ -z "$p" ] && continue
     ap=0; in_applied "$p" && ap=1

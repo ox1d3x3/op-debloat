@@ -6,6 +6,16 @@ MODDIR=${0%/*}
 BASE=/data/adb/op-debloat
 mkdir -p "$BASE"
 
+# Fresh boot: nothing from the last boot is still running. Clear saved pids/locks so a
+# reused pid can't make the watcher or a task look alive.
+rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/lock" \
+       "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" 2>/dev/null
+
+# Remove CN GMS restrictions (must happen before system_server reads its features)
+if grep -q '^gms_unlock=1' "$BASE/config" 2>/dev/null && [ -f "$MODDIR/bin/gmsfix" ]; then
+  sh "$MODDIR/bin/gmsfix" apply
+fi
+
 grep -q '^bootguard=0' "$BASE/config" 2>/dev/null && exit 0
 [ -s "$BASE/state.tsv" ] || { echo 0 > "$BASE/bootcount"; exit 0; }
 
