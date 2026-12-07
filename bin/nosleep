@@ -95,12 +95,23 @@ int() {  # "0705" -> 705
 now_epoch() { date +%s; }
 
 # ------------------------------------------------------------------ environment
-NS_ON="$(conf_get ns_on 1)"
-NS_START="$(conf_get ns_start 0700)"     # day (awake) window start
-NS_END="$(conf_get ns_end 2200)"         # bedtime start
-NS_CHARGE="$(conf_get ns_charge 1)"      # keep optimised apps awake at night while charging
-NS_LOWBAT="$(conf_get ns_lowbat 15)"     # pause optimised apps below this % (0 = never)
-NS_LAUNCH="$(conf_get ns_launch 1)"      # open apps with no silent start: 0 never, 1 screen off, 2 any time
+# all settings in one pass over the config file (no extra processes per watcher loop)
+conf_load() {
+  NS_ON=1 NS_START=0700 NS_END=2200 NS_CHARGE=1 NS_LOWBAT=15 NS_LAUNCH=1
+  [ -f "$CONF" ] || return 0
+  while IFS='=' read -r k v; do
+    [ -n "$v" ] || continue
+    case "$k" in
+      ns_on)     NS_ON="$v" ;;      # 0 = No Sleep off
+      ns_start)  NS_START="$v" ;;   # day (awake) window start
+      ns_end)    NS_END="$v" ;;     # bedtime start
+      ns_charge) NS_CHARGE="$v" ;;  # keep optimised apps awake at night while charging
+      ns_lowbat) NS_LOWBAT="$v" ;;  # pause optimised apps below this % (0 = never)
+      ns_launch) NS_LAUNCH="$v" ;;  # open apps with no silent start: 0 never, 1 screen off, 2 any time
+    esac
+  done <"$CONF"
+}
+conf_load
 
 now_hhmm() { printf '%s' "${OPD_NOW:-$(date +%H%M)}"; }
 
@@ -374,9 +385,11 @@ daemon_pid() {
   return 1
 }
 
-daemon_healthy() {
+daemon_healthy() {  # beat within two loop intervals (+1 min), at least 4 minutes
   daemon_pid >/dev/null || return 1
-  [ "$(stamp_age "$RUN/ns.beat")" -lt 240 ]
+  iv="$(cat "$RUN/ns.iv" 2>/dev/null)"; case "$iv" in ''|*[!0-9]*) iv=60 ;; esac
+  lim=$((iv * 2 + 60)); [ "$lim" -lt 240 ] && lim=240
+  [ "$(stamp_age "$RUN/ns.beat")" -lt "$lim" ]
 }
 
 daemon() {
@@ -387,21 +400,27 @@ daemon() {
   trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
   while :; do
     date +%s >"$RUN/ns.beat"
-    NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
-    NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"; NS_LAUNCH="$(conf_get ns_launch 1)"
+    conf_load
     if [ ! -s "$NSL" ] || [ "$NS_ON" != 1 ]; then
       for p in $(cat "$NSA" 2>/dev/null); do release "$p" "disabled"; done
-      rm -f "$PIDF"; log "daemon exit (nothing to keep awake)"; exit 0
+      rm -f "$PIDF" "$RUN/ns.iv"; log "daemon exit (nothing to keep awake)"; exit 0
     fi
     tick
     log_rotate
-    # refresh the module status line about every 5 minutes
-    loops=$(( ${loops:-0} + 1 ))
-    if [ "$loops" = 1 ] || [ $((loops % 5)) = 0 ]; then
+    # Interval: 30 s with Aggressive apps, 60 s otherwise. When nothing needs to be awake
+    # (bedtime, low battery) the watcher only checks every 5 minutes for the phase to change.
+    if [ ! -s "$NSA" ]; then iv=300
+    elif grep -q "${TAB}agg$TAB" "$NSL"; then iv=30
+    else iv=60; fi
+    iv="${OPD_INTERVAL:-$iv}"
+    [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
+    # refresh the module status line about every 5 minutes (it only writes when it changed)
+    now=$(date +%s)
+    if [ $((now - ${last_desc:-0})) -ge 290 ]; then
+      last_desc=$now
       sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
     fi
-    iv=60; grep -q "${TAB}agg$TAB" "$NSL" && iv=30
-    sleep "${OPD_INTERVAL:-$iv}"
+    sleep "$iv"
   done
 }
 
@@ -483,8 +502,7 @@ cmd_set() {  # key value
   esac
   conf_set "$k" "$v"
   echo "OK $k=$v"
-  NS_ON="$(conf_get ns_on 1)"; NS_START="$(conf_get ns_start 0700)"; NS_END="$(conf_get ns_end 2200)"
-  NS_CHARGE="$(conf_get ns_charge 1)"; NS_LOWBAT="$(conf_get ns_lowbat 15)"; NS_LAUNCH="$(conf_get ns_launch 1)"
+  conf_load
   if [ "$NS_ON" = 1 ]; then tick; start_daemon; else cmd_release_all "turned off"; fi
 }
 

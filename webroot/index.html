@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1150" />
+  <link rel="stylesheet" href="style.css?v=1160" />
 </head>
 <body>
   <div class="app" id="app">
@@ -262,10 +262,15 @@
         </div>
 
         <div class="card">
-          <div class="card-title">Google services (China ROM)</div>
+          <div class="card-title">China ROM tools</div>
+          <p class="muted" id="cnHint" hidden></p>
           <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot. Systemless: turn it off and reboot to undo.</small></span>
             <span class="switch"><input type="checkbox" id="gmsOn" /><i></i></span></label>
           <p class="muted" id="gmsState">–</p>
+          <label class="setting"><span><b>Reliable Google push</b><small>Keeps Google Play services out of Doze and the app freezer around the clock, so notifications from apps that use Google push arrive on time. Adds it to No Sleep as Aggressive.</small></span>
+            <span class="switch"><input type="checkbox" id="pushOn" /><i></i></span></label>
+          <label class="setting"><span><b>Global connection check and time</b><small>Uses Google's servers to check that Wi-Fi has internet and to set the clock, instead of servers in China. Helps with "connected, no internet" and slow Wi-Fi checks abroad. The original values are restored when turned off. Not for use inside China.</small></span>
+            <span class="switch"><input type="checkbox" id="netOn" /><i></i></span></label>
         </div>
 
         <div class="card">
@@ -321,6 +326,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1150"></script>
+  <script type="module" src="app.js?v=1160"></script>
 </body>
 </html>

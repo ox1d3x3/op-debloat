@@ -57,9 +57,10 @@ ui_print "- Preparing $BASE"
 mkdir -p "$BASE/bin" "$BASE/data" "$BASE/logs" "$BASE/run" "$BASE/apk"
 cp -f "$MODPATH/bin/debloater" "$BASE/bin/debloater"
 cp -f "$MODPATH/bin/nosleep" "$BASE/bin/nosleep"
+cp -f "$MODPATH/bin/gmsfix" "$BASE/bin/gmsfix"
 rm -f "$BASE/data/catalog.tsv"   # replaced by catalog-cn.tsv / catalog-glo.tsv in v1.1
 cp -f "$MODPATH"/data/* "$BASE/data/"
-chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep"
+chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep" "$BASE/bin/gmsfix"
 # a fresh install should not trip the boot-loop guard
 echo 0 > "$BASE/bootcount"
 rm -f "$BASE/rescue"

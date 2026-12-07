@@ -9,8 +9,9 @@ done
 
 # No Sleep: always give the battery settings back
 [ -f "$BASE/bin/nosleep" ] && [ -s "$BASE/nosleep.applied" ] && NS=1 || NS=0
+[ -s "$BASE/netfix.orig" ] && NET=1 || NET=0
 
-if [ "$NS" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; }; then
+if [ "$NS" = 0 ] && [ "$NET" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; }; then
   rm -rf "$BASE"
   exit 0
 fi
@@ -25,6 +26,14 @@ fi
   L=/data/local/tmp/op-debloat-uninstall.log
   [ -d /data/local/tmp ] || L=/dev/null
   : > "$L" 2>/dev/null
+  # China ROM tools: put the original connectivity check / time servers back
+  if [ "$NET" = 1 ]; then
+    TAB="$(printf '\t')"
+    while IFS="$TAB" read -r k v; do
+      [ -z "$k" ] && continue
+      case "$v" in ""|null) settings delete global "$k" ;; *) settings put global "$k" "$v" ;; esac </dev/null >/dev/null 2>&1
+    done <"$BASE/netfix.orig"
+  fi
   [ "$NS" = 1 ] && sh "$BASE/bin/nosleep" release-all "module removed" >> "$L" 2>&1
   if ! grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then
     sh "$BASE/bin/debloater" restore --all --label "Module uninstall" >> "$L" 2>&1
