@@ -50,6 +50,16 @@
    - **Magisk** has no built-in WebUI. Use the **WebUI X** or **KsuWebUI** app, or the module's **Action** button. The Action button re-applies your removals.
 3. Terminal: `su -c debloater`.
 
+## Module page status
+
+The root manager's module page shows a live status line instead of a description:
+
+```text
+System Watcher: ✅ | System optimised: ✅ | GMS restrictions: ✅ removed | Debloated: 29 apps | No Sleep: 3 apps
+```
+
+It updates at boot, after every change and every few minutes. The same checks are on the Home tab of the WebUI.
+
 ## No Sleep
 
 ColorOS and OxygenOS freeze and close background apps after a few minutes, which delays notifications. No Sleep keeps chosen apps alive. Open the **No Sleep** tab, tap **Add apps** and pick a mode per app.

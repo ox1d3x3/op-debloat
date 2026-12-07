@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.1.4";
+const VERSION = "1.1.5";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -280,7 +280,23 @@ function fmtWhen(op) {
   return new Date(t).toLocaleDateString();
 }
 
+function renderStatus() {
+  const i = S.info, st = S.ns.st || {}, n = S.ns.apps.length;
+  const put = (id, cls, txt) => { const el = $(id); el.className = cls; el.textContent = txt; };
+  if (!n) put("#stWatch", "idle", "⛔ No apps added");
+  else if (st.on === "0") put("#stWatch", "idle", "⛔ Turned off");
+  else if (st.daemon === "1") put("#stWatch", "ok", `✅ Running · ${n} app${n > 1 ? "s" : ""}`);
+  else put("#stWatch", "bad", "⛔ Not running");
+  if (i.optimised === "1") put("#stOpt", "ok", "✅ This build");
+  else put("#stOpt", "bad", "⛔ Run Optimise apps");
+  const gR = i.gms_restricted, gOn = i.gms_unlock === "1";
+  if (gR === "0") put("#stGms", "ok", gOn ? "✅ Removed" : "✅ None");
+  else if (gR === "1") put("#stGms", "bad", gOn ? "⛔ Reboot to remove" : "⛔ Active");
+  else put("#stGms", "idle", "Unknown");
+}
+
 function renderHome() {
+  renderStatus();
   const apps = [...S.apps.values()];
   $("#stMine").textContent = apps.filter((a) => a.mine).length;
   $("#stBloat").textContent = apps.filter(isBloat).length;
@@ -736,7 +752,8 @@ function renderTools() {
     : gR === "0" ? "This phone isn't restricted (Global ROM), so there's nothing to remove."
     : "Status unknown.";
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
-  $("#dexoptLast").textContent = last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "Never run from OP Debloater.";
+  $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. " : "⛔ Not run on this system build yet. ")
+    + (last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "");
 }
 
 // ------------------------------------------------------------------ wiring
@@ -745,6 +762,7 @@ function wire() {
   $("#btnRefresh").onclick = () => reload().then((ok) => ok && toast("Refreshed"));
 
   // home
+  $$(".srow[data-goto-tab]").forEach((b) => (b.onclick = () => go(b.dataset.gotoTab)));
   $$(".stat[data-goto]").forEach((b) => (b.onclick = () => {
     S.f.state = b.dataset.filter; $("#fState").value = S.f.state; S.f.profile = null; go("apps");
   }));
@@ -951,6 +969,7 @@ async function nsRefresh() {
   if (!r.stdout.includes("S|")) return;
   applyNs(r.stdout.split("\n").map((x) => x.trim()).filter(Boolean));
   if (S.view === "nosleep") renderNoSleep();
+  renderStatus();
 }
 
 function nsPoll(on) {

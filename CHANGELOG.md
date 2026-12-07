@@ -1,5 +1,22 @@
 # Changelog – OP Debloater (ColorOS / OxygenOS) by Ox1d3x3
 
+## v1.1.5 - Live status
+
+### New
+- **Live status on the module page.** The long description is replaced by a status line that updates itself:
+  - System Watcher: ✅ running, or ⛔ not running / no apps / turned off
+  - System optimised: ✅ if Optimise apps has run on the current system build, ⛔ after an OTA until you run it again
+  - GMS restrictions: ✅ removed or none, ⛔ active
+  - Debloated: number of apps removed
+  - No Sleep: number of apps kept awake
+
+  The line updates at boot, after every change, and every few minutes from the watcher.
+- **Status card on the Home tab** with the same three checks. Tap a row to jump to its setting.
+- The Optimise apps card shows whether the current system build has been optimised.
+
+### Changed
+- Wording across the app and changelog is cleaned up to describe features only.
+
 ## v1.1.4 - No Sleep watcher fix and CN GMS unlock
 
 ### Fixed
@@ -13,7 +30,7 @@
 
 ### New
 - **Remove CN GMS restrictions** (Tools tab, China ColorOS):
-  - Hides the two system flags (`cn.google.services`, `com.google.android.feature.services_updater`) that make Google Play services and Google apps run in a restricted China mode. This is the same fix as Coogle and unlock-cn-gms, done systemless at boot.
+  - Hides the two system flags (`cn.google.services`, `com.google.android.feature.services_updater`) that make Google Play services and Google apps run in a restricted China mode. Done systemless at boot.
   - Nothing on the system partitions is changed. Turn it off and reboot to undo.
   - The card shows whether the restriction is active or removed.
 - Terminal: `su -c debloater gms on|off|status`.
