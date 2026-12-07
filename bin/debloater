@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.1.5"
+VER="1.1.6"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -113,7 +113,8 @@ detect_rom() {
   case "$(getprop ro.build.display.id 2>/dev/null)" in *"(CN"*) echo cn ;; *) echo glo ;; esac
 }
 ROM_CFG="$(conf_get rom auto)"
-ROM_AUTO="$(detect_rom)"
+ROM_AUTO="$(cat "$BASE/run/rom.auto" 2>/dev/null)"
+case "$ROM_AUTO" in cn|glo) ;; *) ROM_AUTO="$(detect_rom)"; mkdir -p "$BASE/run" 2>/dev/null; echo "$ROM_AUTO" >"$BASE/run/rom.auto" 2>/dev/null ;; esac
 case "$ROM_CFG" in cn|glo) ROM="$ROM_CFG" ;; *) ROM="$ROM_AUTO" ;; esac
 CATALOG="$DATA/catalog-$ROM.tsv"
 [ -f "$CATALOG" ] || CATALOG="$DATA/catalog.tsv"   # pre-1.1 data copy
@@ -530,7 +531,10 @@ cmd_info() {
   battery_read
   echo "battery=$BAT"
   echo "charging=$CHG"
-  sh "$SELFDIR/gmsfix" status 2>/dev/null
+  gms_status
+  cmd_net status
+  cmd_push status
+  hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
   optimised_now && echo "optimised=1" || echo "optimised=0"
@@ -791,6 +795,17 @@ optimised_now() {  # 1 if "Optimise apps" completed on the current system build
   [ "$(cut -f3 "$BASE/dexopt.last" 2>/dev/null)" = "$(build_id)" ] && [ -n "$(build_id)" ]
 }
 
+# GMS status cannot change without a reboot (the flags are read at boot), so it is
+# worked out once per boot and cached; "gms on/off" drops the cache.
+gms_status() {
+  f="$RUN/gms.status"
+  if [ ! -s "$f" ]; then
+    mkdir -p "$RUN"
+    sh "$SELFDIR/gmsfix" status >"$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"
+  fi
+  cat "$f" 2>/dev/null
+}
+
 status_line() {
   eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
   if [ "${ns_apps:-0}" = 0 ]; then w="⛔ (no apps)"
@@ -798,7 +813,7 @@ status_line() {
   elif [ "$ns_healthy" = 1 ]; then w="✅"
   else w="⛔ (not running)"; fi
   if optimised_now; then o="✅"; else o="⛔ (run after OTA)"; fi
-  eval "$(sh "$SELFDIR/gmsfix" status 2>/dev/null)"
+  eval "$(gms_status)"
   case "${gms_restricted:-?}" in
     0) [ "$gms_unlock" = 1 ] && g="✅ removed" || g="✅ none" ;;
     1) [ "$gms_unlock" = 1 ] && g="⛔ reboot to remove" || g="⛔ active" ;;
@@ -810,14 +825,114 @@ status_line() {
     "$w" "$o" "$g" "$(pl "$d")" "$(pl "${ns_apps:-0}")"
 }
 
+# root manager helper that supports a live description (KernelSU family / APatch)
+desc_tool() {
+  if [ -d /data/adb/ksu ] || [ -f /data/adb/ksud ]; then
+    for b in /data/adb/ksud /data/adb/ksu/bin/ksud; do [ -x "$b" ] && { echo "$b KSU_MODULE"; return 0; }; done
+  elif [ -d /data/adb/ap ] || [ -f /data/adb/apd ]; then
+    for b in /data/adb/apd /data/adb/ap/bin/apd; do [ -x "$b" ] && { echo "$b AP_MODULE"; return 0; }; done
+  fi
+  return 1
+}
+
+# Shows the status line on the root manager's module page.
+#  - KernelSU / SukiSU / KSU Next / APatch: "override.description" module config (the
+#    supported way; the manager shows it instead of module.prop). Temporary: cleared at
+#    every boot, so a stale line can never survive a reboot.
+#  - Magisk and older managers: the description line in module.prop.
+# Only does work when the line changed.
 desc_update() {
   case "$MODDIR" in "$BASE"|"") return 0 ;; esac   # not when running from the backup copy
+  line="$(status_line)"
+  [ "$(cat "$RUN/desc.last" 2>/dev/null)" = "$line" ] && return 0
+  mkdir -p "$RUN"
+  how=""
+  if t="$(desc_tool)"; then
+    set -- $t
+    if env "$2=$MODID" "$1" module config set override.description "$line" --temp </dev/null >/dev/null 2>&1; then
+      how="override"
+    fi
+  fi
   p="$MODDIR/module.prop"
-  [ -w "$p" ] || return 0
-  line="description=$(status_line)"
-  grep -qxF "$line" "$p" && return 0
-  { grep -v '^description=' "$p"; echo "$line"; } >"$RUN/module.prop.tmp" && cat "$RUN/module.prop.tmp" >"$p"
-  rm -f "$RUN/module.prop.tmp"
+  if [ -w "$p" ] && ! grep -qxF "description=$line" "$p"; then
+    { grep -v '^description=' "$p"; echo "description=$line"; } >"$RUN/module.prop.tmp" \
+      && cat "$RUN/module.prop.tmp" >"$p" && how="${how:+$how+}prop"
+    rm -f "$RUN/module.prop.tmp"
+  fi
+  printf '%s' "$line" >"$RUN/desc.last"
+  [ -n "$how" ] && log "status ($how): $line"
+  return 0
+}
+
+# ---------------------------------------------------------------- China ROM tools
+# Global connectivity check and time servers. China ROMs check the connection and set
+# the clock with servers in China; abroad that can be slow or show "no internet".
+# The original values are recorded and put back exactly when turned off.
+NETO="$BASE/netfix.orig"
+NETKEYS="captive_portal_http_url captive_portal_https_url captive_portal_fallback_url ntp_server"
+net_want() {
+  case "$1" in
+    captive_portal_http_url)     echo "http://connectivitycheck.gstatic.com/generate_204" ;;
+    captive_portal_https_url)    echo "https://www.google.com/generate_204" ;;
+    captive_portal_fallback_url) echo "http://www.google.com/gen_204" ;;
+    ntp_server)                  echo "time.android.com" ;;
+  esac
+}
+sget() { settings get global "$1" </dev/null 2>/dev/null | cat; }
+
+cmd_net() {
+  case "$1" in
+    on)
+      if [ ! -s "$NETO" ]; then
+        for k in $NETKEYS; do printf '%s\t%s\n' "$k" "$(sget "$k")"; done >"$NETO"
+      fi
+      for k in $NETKEYS; do settings put global "$k" "$(net_want "$k")" </dev/null >/dev/null 2>&1; done
+      conf_set net_global 1; log "net: global connectivity check and time servers on"
+      echo "OK on" ;;
+    off)
+      if [ -s "$NETO" ]; then
+        while IFS="$TAB" read -r k v; do
+          [ -z "$k" ] && continue
+          case "$v" in ""|null) settings delete global "$k" ;; *) settings put global "$k" "$v" ;; esac </dev/null >/dev/null 2>&1
+        done <"$NETO"
+        rm -f "$NETO"
+      fi
+      conf_set net_global 0; log "net: original connectivity check and time servers restored"
+      echo "OK off" ;;
+    reapply)  # boot: an OTA or the ROM may reset them
+      [ "$(conf_get net_global 0)" = 1 ] || return 0
+      for k in $NETKEYS; do
+        [ "$(sget "$k")" = "$(net_want "$k")" ] || { cmd_net on >/dev/null; return 0; }
+      done ;;
+    *)
+      ok=1; for k in $NETKEYS; do [ "$(sget "$k")" = "$(net_want "$k")" ] || ok=0; done
+      echo "net_global=$(conf_get net_global 0)"; echo "net_ok=$ok" ;;
+  esac
+}
+
+# Reliable Google push: keeps Google Play services out of Doze and the app freezer 24/7
+# (No Sleep, Aggressive), so FCM messages arrive on time on China ROMs.
+PUSH_PKG="com.google.android.gms"
+cmd_push() {
+  case "$1" in
+    on)  sh "$SELFDIR/nosleep" add agg "$PUSH_PKG" | grep -q "ok" && { log "push: on"; echo "OK on"; } || echo "E Google Play services is not installed" ;;
+    off) sh "$SELFDIR/nosleep" remove "$PUSH_PKG" >/dev/null; log "push: off"; echo "OK off" ;;
+    *)   grep -q "^$(re_esc "$PUSH_PKG")${TAB}agg$TAB" "$BASE/nosleep.tsv" 2>/dev/null && echo "push=1" || echo "push=0"
+         [ -n "$(cmd package path "$PUSH_PKG" </dev/null 2>/dev/null | cat | head -n 1)" ] && echo "push_avail=1" || echo "push_avail=0" ;;
+  esac
+}
+
+# Model numbers tell the hardware variant: P + 2 letters + 3 digits (e.g. PJZ110) are China
+# models, CPH + 4 digits are Global/India/EU. Shows when a phone runs the other region's ROM.
+hw_variant() {
+  m="$(gp ro.product.model)"
+  hv=""
+  case "$m" in
+    P[A-Z][A-Z][0-9][0-9][0-9]) hv=cn ;;
+    CPH[0-9][0-9][0-9][0-9])    hv=glo ;;
+  esac
+  echo "hw_variant=${hv:-?}"
+  if [ -n "$hv" ] && [ "$hv" != "$ROM_AUTO" ]; then echo "converted=1"; else echo "converted=0"; fi
 }
 
 cmd_dexopt_cancel() {
@@ -1007,16 +1122,18 @@ case "$c" in
   dexopt|optimise|optimize) cmd_dexopt "$1" ;;
   dexopt-cancel)   cmd_dexopt_cancel ;;
   gms)             case "$1" in
-                     on)  conf_set gms_unlock 1; log "gms unlock on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
-                     off) conf_set gms_unlock 0; log "gms unlock off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
-                     *)   sh "$SELFDIR/gmsfix" status ;;
+                     on)  conf_set gms_unlock 1; rm -f "$RUN/gms.status"; log "gms unlock on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
+                     off) conf_set gms_unlock 0; rm -f "$RUN/gms.status"; log "gms unlock off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
+                     *)   gms_status ;;
                    esac ;;
   job-status)      cmd_job_status "$1" ;;
   dns|--dns)       cmd_dns "$1" ;;
   config)          cmd_config "$@" ;;
   log)             tail -n "${1:-200}" "$LOGF" 2>/dev/null ;;
   action)          cmd_action ;;
-  desc)            desc_update; status_line; echo ;;
+  desc)            desc_update; cat "$RUN/desc.last" 2>/dev/null; echo ;;
+  net)             cmd_net "$1" ;;
+  push)            cmd_push "$1" ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
   version|-v)      echo "$VER" ;;
   # v0.x compatibility

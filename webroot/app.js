@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.1.5";
+const VERSION = "1.1.6";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -263,7 +263,7 @@ function renderHeader() {
   const chip = (k, v) => (v ? `<span class="chip"><b>${esc(k)}</b>${esc(v)}</span>` : "");
   $("#devChips").innerHTML =
     chip("Device", i.model) + chip("ROM", i.rom) + chip("Region", i.region !== "?" ? i.region : "") +
-    chip("Android", i.android) + chip("Catalog", i.catalog === "cn" ? "COS CN" : "COS GLO") + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
+    chip("Android", i.android) + (i.converted === "1" ? chip("Hardware", i.hw_variant === "cn" ? "China model" : "Global model") : "") + chip("Catalog", i.catalog === "cn" ? "COS CN" : "COS GLO") + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
   $("#aboutVer").textContent = "v" + VERSION;
   $("#expDir").textContent = (i.userdir || "/sdcard/debloater") + "/exports";
   $("#impDir").textContent = (i.userdir || "/sdcard/debloater") + "/import";
@@ -751,6 +751,17 @@ function renderTools() {
     : gM ? "Turned off. Reboot to restore the original files."
     : gR === "0" ? "This phone isn't restricted (Global ROM), so there's nothing to remove."
     : "Status unknown.";
+  // live from the No Sleep list, so removing it on the No Sleep tab turns this off too
+  const pushOn = S.ns?.apps ? S.ns.apps.some((a) => a.pkg === "com.google.android.gms" && a.mode === "agg") : i.push === "1";
+  $("#pushOn").checked = pushOn;
+  $("#pushOn").disabled = i.push_avail !== "1" && !pushOn;
+  $("#netOn").checked = i.net_global === "1";
+  const cnRom = i.catalog_auto === "cn";
+  const offCount = [gOn, pushOn, i.net_global === "1"].filter((x) => !x).length;
+  $("#cnHint").hidden = !(cnRom && offCount);
+  $("#cnHint").textContent = i.converted === "1"
+    ? "This Global phone runs the China ROM. The tools below bring back the Google behaviour of the Global ROM."
+    : "China ROM detected. Turn these on if you use Google apps outside China.";
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
   $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. " : "⛔ Not run on this system build yet. ")
     + (last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "");
@@ -896,6 +907,25 @@ function wire() {
       body: `<p>${on ? "The restriction flags are hidden from the next boot." : "The original system files come back on the next boot."} Reboot now?</p>`,
       buttons: [{ label: "Later" }, { label: "Reboot now", cls: "primary", onClick: () => exec("svc power reboot || reboot") }],
     });
+  };
+  $("#pushOn").onchange = async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    const r = await eng(["push", on ? "on" : "off"]);
+    e.target.disabled = false;
+    if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast((r.stdout || "").replace(/^E\s*/, "").trim() || "Could not change setting"); }
+    S.info.push = on ? "1" : "0";
+    toast(on ? "Google Play services kept awake 24/7" : "Google Play services back to normal");
+    await nsRefresh();
+    renderTools();
+  };
+  $("#netOn").onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await eng(["net", on ? "on" : "off"]);
+    if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not change setting"); }
+    S.info.net_global = on ? "1" : "0";
+    toast(on ? "Using global connection check and time servers" : "Original servers restored");
+    renderTools();
   };
   $("#btnDexopt").onclick = async () => {
     const r = await exec(`cat /sys/class/power_supply/battery/status /sys/class/power_supply/battery/capacity 2>/dev/null`);

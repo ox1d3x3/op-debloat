@@ -38,7 +38,11 @@
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
 - **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
-- **Remove CN GMS restrictions.** On China ColorOS, hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
+- **China ROM tools.**
+  - *Remove CN GMS restrictions:* hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
+  - *Reliable Google push:* keeps Google Play services out of Doze and the app freezer 24/7.
+  - *Global connection check and time:* Wi-Fi internet check and clock sync through Google's servers instead of servers in China; originals restored when turned off.
+  - Detects a Global phone running the China ROM (and the other way round).
 - **Optimise apps.** One tap recompiles all apps like Android's overnight job. Useful right after an OTA.
 - **Private DNS presets.** AdGuard, AdGuard Family, Mullvad, Cloudflare, Quad9, NextDNS or a custom host.
 - **Fast.** A single `cmd package` call per step. Package state is read once per batch. Jobs run in the background with live progress.
@@ -58,7 +62,7 @@ The root manager's module page shows a live status line instead of a description
 System Watcher: ✅ | System optimised: ✅ | GMS restrictions: ✅ removed | Debloated: 29 apps | No Sleep: 3 apps
 ```
 
-It updates at boot, after every change and every few minutes. The same checks are on the Home tab of the WebUI.
+It updates at boot, after every change and every few minutes. On KernelSU-based managers and APatch it uses the manager's live-description setting; on Magisk it rewrites `module.prop`. The same checks are on the Home tab of the WebUI.
 
 ## No Sleep
 
@@ -75,7 +79,7 @@ While an app is awake:
 - It is kept in the *active* standby bucket.
 - App hibernation is off.
 
-A light watcher runs every 60 s (30 s when an Aggressive app is set). It:
+A light watcher runs every 60 s (30 s when an Aggressive app is set, every 5 minutes when nothing needs to be awake). It:
 - thaws the app if the system freezes it;
 - starts the app if it isn't running. It tries silently first (through the app's content provider, then the boot signal). Apps that can only start by being opened, such as YouTube, are opened and sent back to the home screen. By default that only happens while the screen is off; you can change it to *Any time* or *Never*;
 - for Aggressive apps, lowers the memory-kill priority.
@@ -109,6 +113,8 @@ debloater export                export removed list
 debloater dns adguard           Private DNS preset (or off / <host>)
 debloater dexopt                optimise (recompile) all apps, like the overnight job; needs charging
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
+debloater push on               keep Google Play services awake 24/7 (reliable notifications)
+debloater net on                global connection check and time servers (off restores the originals)
 debloater config set mode disable
 
 debloater nosleep add opt com.whatsapp       keep awake (opt = day window, agg = 24/7)

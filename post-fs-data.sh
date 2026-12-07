@@ -9,7 +9,8 @@ mkdir -p "$BASE"
 # Fresh boot: nothing from the last boot is still running. Clear saved pids/locks so a
 # reused pid can't make the watcher or a task look alive.
 rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/lock" \
-       "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" 2>/dev/null
+       "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" \
+       "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" 2>/dev/null
 
 # Remove CN GMS restrictions (must happen before system_server reads its features)
 if grep -q '^gms_unlock=1' "$BASE/config" 2>/dev/null && [ -f "$MODDIR/bin/gmsfix" ]; then

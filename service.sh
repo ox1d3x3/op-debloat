@@ -12,8 +12,9 @@ chmod 0755 "$ENG" 2>/dev/null
 # can still restore apps after the module folder is deleted.
 cp -f "$ENG" "$BASE/bin/debloater" 2>/dev/null
 cp -f "$MODDIR/bin/nosleep" "$BASE/bin/nosleep" 2>/dev/null
+cp -f "$MODDIR/bin/gmsfix" "$BASE/bin/gmsfix" 2>/dev/null
 cp -f "$MODDIR"/data/* "$BASE/data/" 2>/dev/null
-chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep" 2>/dev/null
+chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep" "$BASE/bin/gmsfix" 2>/dev/null
 
 # Terminal launcher for root managers whose bin dir is on the su PATH.
 # (Magisk mounts system/bin/debloater directly.)
@@ -69,6 +70,9 @@ if grep -q '^reapply_boot=1' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv
   log "boot: reapply"
   sh "$ENG" reapply >> "$BASE/logs/debloater.log" 2>&1
 fi
+
+# --- China ROM tools: put the global connectivity check / time servers back if reset ---
+grep -q '^net_global=1' "$BASE/config" 2>/dev/null && sh "$ENG" net reapply >/dev/null 2>&1
 
 # --- module page status line ---
 sh "$ENG" desc >/dev/null 2>&1
