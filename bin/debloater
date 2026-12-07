@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.1.4"
+VER="1.1.5"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -383,6 +383,7 @@ run_batch() {
   out_end
   ops_log "$action" "$label"
   log_rotate
+  desc_update
 }
 
 # ---------------------------------------------------------------- package sources
@@ -532,6 +533,7 @@ cmd_info() {
   sh "$SELFDIR/gmsfix" status 2>/dev/null
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
+  optimised_now && echo "optimised=1" || echo "optimised=0"
 }
 
 # ---------------------------------------------------------------- data dumps
@@ -567,6 +569,7 @@ cmd_webinit() {
   echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
+  desc_update
   cmd_apps --cached
 }
 
@@ -768,7 +771,8 @@ cmd_dexopt() {
       [ "$MACHINE" = 1 ] && printf 'S\t0\t0\t1\n'
       return 1 ;;
   esac
-  printf '%s\t%s\n' "$(date +%s)" "$dt" >"$BASE/dexopt.last"
+  printf '%s\t%s\t%s\n' "$(date +%s)" "$dt" "$(build_id)" >"$BASE/dexopt.last"
+  desc_update
   log "dexopt done in ${dt}s ${msg:+($msg)}"
   if [ "$MACHINE" = 1 ]; then
     printf 'R\tall apps\tok\tdexopt\tfinished in %dm %02ds\n' $((dt / 60)) $((dt % 60))
@@ -776,6 +780,44 @@ cmd_dexopt() {
   else
     printf 'Done in %dm %02ds\n' $((dt / 60)) $((dt % 60))
   fi
+}
+
+# ---------------------------------------------------------------- live status (module page)
+# One compact line in module.prop so the root manager's module page shows the state
+# at a glance. Updated at boot, after every change and by the No Sleep watcher.
+build_id() { getprop ro.build.fingerprint 2>/dev/null; }
+
+optimised_now() {  # 1 if "Optimise apps" completed on the current system build
+  [ "$(cut -f3 "$BASE/dexopt.last" 2>/dev/null)" = "$(build_id)" ] && [ -n "$(build_id)" ]
+}
+
+status_line() {
+  eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
+  if [ "${ns_apps:-0}" = 0 ]; then w="⛔ (no apps)"
+  elif [ "$ns_on" != 1 ]; then w="⛔ (turned off)"
+  elif [ "$ns_healthy" = 1 ]; then w="✅"
+  else w="⛔ (not running)"; fi
+  if optimised_now; then o="✅"; else o="⛔ (run after OTA)"; fi
+  eval "$(sh "$SELFDIR/gmsfix" status 2>/dev/null)"
+  case "${gms_restricted:-?}" in
+    0) [ "$gms_unlock" = 1 ] && g="✅ removed" || g="✅ none" ;;
+    1) [ "$gms_unlock" = 1 ] && g="⛔ reboot to remove" || g="⛔ active" ;;
+    *) g="?" ;;
+  esac
+  d=0; [ -f "$STATE" ] && d=$(grep -c . "$STATE")
+  pl() { [ "$1" = 1 ] && echo "1 app" || echo "$1 apps"; }
+  printf 'System Watcher: %s | System optimised: %s | GMS restrictions: %s | Debloated: %s | No Sleep: %s' \
+    "$w" "$o" "$g" "$(pl "$d")" "$(pl "${ns_apps:-0}")"
+}
+
+desc_update() {
+  case "$MODDIR" in "$BASE"|"") return 0 ;; esac   # not when running from the backup copy
+  p="$MODDIR/module.prop"
+  [ -w "$p" ] || return 0
+  line="description=$(status_line)"
+  grep -qxF "$line" "$p" && return 0
+  { grep -v '^description=' "$p"; echo "$line"; } >"$RUN/module.prop.tmp" && cat "$RUN/module.prop.tmp" >"$p"
+  rm -f "$RUN/module.prop.tmp"
 }
 
 cmd_dexopt_cancel() {
@@ -965,8 +1007,8 @@ case "$c" in
   dexopt|optimise|optimize) cmd_dexopt "$1" ;;
   dexopt-cancel)   cmd_dexopt_cancel ;;
   gms)             case "$1" in
-                     on)  conf_set gms_unlock 1; log "gms unlock on (reboot to apply)"; echo "OK on, reboot to apply" ;;
-                     off) conf_set gms_unlock 0; log "gms unlock off (reboot to apply)"; echo "OK off, reboot to apply" ;;
+                     on)  conf_set gms_unlock 1; log "gms unlock on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
+                     off) conf_set gms_unlock 0; log "gms unlock off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
                      *)   sh "$SELFDIR/gmsfix" status ;;
                    esac ;;
   job-status)      cmd_job_status "$1" ;;
@@ -974,6 +1016,7 @@ case "$c" in
   config)          cmd_config "$@" ;;
   log)             tail -n "${1:-200}" "$LOGF" 2>/dev/null ;;
   action)          cmd_action ;;
+  desc)            desc_update; status_line; echo ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
   version|-v)      echo "$VER" ;;
   # v0.x compatibility

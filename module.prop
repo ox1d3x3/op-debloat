@@ -1,7 +1,7 @@
 id=debloater_systemless_x1
 name=OP Debloater - ColorOS and OxygenOS
-version=v1.1.4
-versionCode=1140
+version=v1.1.5
+versionCode=1150
 author=Ox1d3x3
-description=Systemless debloater for OnePlus / OPPO / realme (ColorOS & OxygenOS 15-17, CN + Global catalogs). WebUI with app picker, profiles, export/import, undo, boot-loop guard, and No Sleep to keep chosen apps awake in the background.
+description=Status appears here after a reboot: System Watcher, System optimised, GMS restrictions, debloated apps.
 updateJson=https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/update.json

@@ -395,6 +395,11 @@ daemon() {
     fi
     tick
     log_rotate
+    # refresh the module status line about every 5 minutes
+    loops=$(( ${loops:-0} + 1 ))
+    if [ "$loops" = 1 ] || [ $((loops % 5)) = 0 ]; then
+      sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
+    fi
     iv=60; grep -q "${TAB}agg$TAB" "$NSL" && iv=30
     sleep "${OPD_INTERVAL:-$iv}"
   done
@@ -441,6 +446,7 @@ cmd_add() {  # mode pkg...
   done
   tick
   start_daemon
+  sh "${SELF%/*}/debloater" desc >/dev/null 2>&1
 }
 
 cmd_remove() {
@@ -453,6 +459,7 @@ cmd_remove() {
     echo "R	$p	ok	removed"
   done
   [ -s "$NSL" ] || stop_daemon
+  sh "${SELF%/*}/debloater" desc >/dev/null 2>&1
 }
 
 cmd_release_all() {
@@ -554,5 +561,7 @@ case "$cmd" in
   stop)         stop_daemon; echo "stopped" ;;
   release-all)  cmd_release_all "$1" ;;
   log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
+  health)       n="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
+                echo "ns_apps=${n:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h" ;;
   *)            usage ;;
 esac

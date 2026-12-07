@@ -69,4 +69,7 @@ if grep -q '^reapply_boot=1' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv
   log "boot: reapply"
   sh "$ENG" reapply >> "$BASE/logs/debloater.log" 2>&1
 fi
+
+# --- module page status line ---
+sh "$ENG" desc >/dev/null 2>&1
 exit 0

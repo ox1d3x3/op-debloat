@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1140" />
+  <link rel="stylesheet" href="style.css?v=1150" />
 </head>
 <body>
   <div class="app" id="app">
@@ -27,6 +27,11 @@
 
       <!-- HOME -->
       <section class="view" data-view="home">
+        <div class="card status-card" id="statusCard">
+          <button class="srow" data-goto-tab="nosleep"><span>System Watcher</span><b id="stWatch">–</b></button>
+          <button class="srow" data-goto-tab="tools"><span>System optimised</span><b id="stOpt">–</b></button>
+          <button class="srow" data-goto-tab="tools"><span>GMS restrictions</span><b id="stGms">–</b></button>
+        </div>
         <div class="stats">
           <button class="stat" data-goto="apps" data-filter="mine">
             <span class="stat-n" id="stMine">–</span><span class="stat-l">Removed by me</span>
@@ -258,7 +263,7 @@
 
         <div class="card">
           <div class="card-title">Google services (China ROM)</div>
-          <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot (systemless, undone by turning it off and rebooting). Same fix as Coogle / unlock-cn-gms.</small></span>
+          <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot. Systemless: turn it off and reboot to undo.</small></span>
             <span class="switch"><input type="checkbox" id="gmsOn" /><i></i></span></label>
           <p class="muted" id="gmsState">–</p>
         </div>
@@ -316,6 +321,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1140"></script>
+  <script type="module" src="app.js?v=1150"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
 # apps into a restricted "China" mode:
 #     cn.google.services
 #     com.google.android.feature.services_updater
-# (the same two features Coogle and unlock-cn-gms remove). At post-fs-data, before
+# At post-fs-data, before
 # system_server reads its feature list, this script finds the permission/sysconfig XML
 # files that declare them, writes copies without those two <feature> lines and
 # bind-mounts the copies over the originals. Nothing on the system partitions is
