@@ -19,6 +19,7 @@ BASE="/data/adb/op-debloat"
 RUN="$BASE/run"
 OUT="$BASE/gmsfix"
 LIST="$RUN/gmsfix.list"
+APPLIED="$RUN/features.applied"   # what this boot applied; the engine compares it with the config
 LOGF="$BASE/logs/debloater.log"
 ROOT="${OPD_GMS_ROOT:-}"      # test hook: prefix for the scanned paths
 GMS_RE='cn\.google\.services|com\.google\.android\.feature\.services_updater'
@@ -55,26 +56,36 @@ apply() {
   mkdir -p "$RUN" "${LOGF%/*}"
   rm -rf "$OUT"; mkdir -p "$OUT"; : >"$LIST"
   re="$(want_re)"
-  [ -n "$re" ] || return 0
-  n=0
-  for f in $(find_files "$re"); do
+  n=0 ai_hidden=0 ai_fail=0 gms_fail=0
+  for f in $([ -n "$re" ] && find_files "$re"); do
+    ai_file=0; grep -qE "name=\"($AI_RE)\"" "$f" 2>/dev/null && ai_file=1
     dst="$OUT/$(printf '%s' "$f" | tr '/' '_')"
     # drop only the matching <feature/> or <oplus-feature/> elements, keep everything else
     sed -E 's#<(oplus-)?feature[^>]*name="('"$re"')"[^>]*/>##g; s#<(oplus-)?feature[^>]*name="('"$re"')"[^>]*>[[:space:]]*</(oplus-)?feature>##g' \
       "$f" >"$dst" 2>/dev/null
     if [ ! -s "$dst" ] || grep -qE "name=\"($re)\"" "$dst"; then
-      log "skip $f (unexpected format)"; rm -f "$dst"; continue
+      log "skip $f (unexpected format)"; rm -f "$dst"
+      [ "$ai_file" = 1 ] && ai_fail=$((ai_fail + 1)) || gms_fail=$((gms_fail + 1)); continue
     fi
     chown 0:0 "$dst"; chmod 0644 "$dst"
     ctx="$(ls -Z "$f" 2>/dev/null | cut -d' ' -f1)"
     case "$ctx" in u:object_r:*) chcon "$ctx" "$dst" 2>/dev/null ;; *) chcon u:object_r:system_file:s0 "$dst" 2>/dev/null ;; esac
     if mount -o bind "$dst" "$f" 2>/dev/null; then
       echo "$f" >>"$LIST"; n=$((n + 1))
+      [ "$ai_file" = 1 ] && ai_hidden=$((ai_hidden + 1))
     else
       log "mount failed for $f"
+      [ "$ai_file" = 1 ] && ai_fail=$((ai_fail + 1)) || gms_fail=$((gms_fail + 1))
     fi
   done
-  log "features hidden in $n file(s)"
+  {
+    echo "applied_gms_unlock=$(conf gms_unlock)"
+    echo "applied_ai_power=$(conf ai_power)"
+    echo "applied_ai_hidden=$ai_hidden"
+    echo "applied_ai_fail=$ai_fail"
+    echo "applied_gms_fail=$gms_fail"
+  } >"$APPLIED"
+  [ -n "$re" ] && log "features hidden in $n file(s)"
 }
 
 status() {

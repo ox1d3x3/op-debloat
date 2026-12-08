@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.2.0"
+VER="1.2.1"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -535,6 +535,7 @@ cmd_info() {
   cmd_net status
   cmd_push status
   cmd_ai status x | grep -v '^gms_\|^ai_breeno='
+  echo "reboot_pending=$(reboot_pending)"
   hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
@@ -807,6 +808,18 @@ gms_status() {
   cat "$f" 2>/dev/null
 }
 
+# Options that only take effect at boot: compare the config with what this boot applied
+# (written by the feature patcher at post-fs-data). Exact, cheap, and independent of
+# caches or mount namespaces.
+applied() { sed -n "s/^applied_$1=//p" "$RUN/features.applied" 2>/dev/null | tail -n 1; }
+pending_one() { [ "$(conf_get "$1" 0)" != "$(applied "$1")" ] && { [ "$(conf_get "$1" 0)" = 1 ] || [ "$(applied "$1")" = 1 ]; }; }
+reboot_pending() {
+  out=""
+  pending_one gms_unlock && out="gms_unlock"
+  pending_one ai_power && out="${out:+$out,}ai_power"
+  echo "$out"
+}
+
 status_line() {
   eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
   if [ "${ns_apps:-0}" = 0 ]; then w="⛔ (no apps)"
@@ -817,13 +830,16 @@ status_line() {
   eval "$(gms_status)"
   case "${gms_restricted:-?}" in
     0) [ "$gms_unlock" = 1 ] && g="✅ removed" || g="✅ none" ;;
-    1) [ "$gms_unlock" = 1 ] && g="⛔ reboot to remove" || g="⛔ active" ;;
+    1) [ "$gms_unlock" = 1 ] && g="⛔ reboot required" || g="⛔ active" ;;
     *) g="?" ;;
   esac
+  pending_one gms_unlock && g="$g (reboot required)"
   d=0; [ -f "$STATE" ] && d=$(grep -c . "$STATE")
   a=""
-  if [ "$(conf_get ai_power 0)" = 1 ]; then
-    if [ "${ai_breeno:-0}" != 0 ]; then a=" | Gemini key: ⛔ reboot to apply"
+  if pending_one ai_power; then
+    a=" | Gemini key: ⛔ reboot required"
+  elif [ "$(conf_get ai_power 0)" = 1 ]; then
+    if [ "$(applied ai_fail)" != 0 ] && [ -n "$(applied ai_fail)" ]; then a=" | Gemini key: ⛔ ROM file not supported"
     elif [ "$(role_holder)" = "$GSA" ]; then a=" | Gemini key: ✅"
     else a=" | Gemini key: ⛔ not default assistant"; fi
   fi
@@ -996,10 +1012,10 @@ cmd_ai() {
     "power on")
       gsa_installed || { echo "E The Google app is not installed"; return 1; }
       conf_set ai_power 1; ai_power_apply; rm -f "$RUN/gms.status"
-      log "ai: hold power for Gemini on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
+      log "ai: hold power for Gemini on (reboot to apply)"; desc_update; echo "OK on, reboot required" ;;
     "power off")
       conf_set ai_power 0; ai_restore power; rm -f "$RUN/gms.status"
-      log "ai: hold power for Gemini off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
+      log "ai: hold power for Gemini off (reboot to apply)"; desc_update; echo "OK off, reboot required" ;;
     "cts on")
       conf_set ai_cts 1; ai_cts_apply; log "ai: Circle to Search on the gesture bar on"; echo "OK on" ;;
     "cts off")  # an explicit off (the system default is on); originals still come back on uninstall
@@ -1017,6 +1033,7 @@ cmd_ai() {
       gsa_installed && echo "ai_gsa=1" || echo "ai_gsa=0"
       [ "$(role_holder)" = "$GSA" ] && echo "ai_assistant=1" || echo "ai_assistant=0"
       echo "ai_breeno=${ai_breeno:-0}"
+      echo "ai_fail=$(applied ai_fail)"
       echo "ai_navi=$(ssget circle_to_search_enable_navi)"
       cts_native && echo "ai_cts_native=1" || echo "ai_cts_native=0"
       echo "ai_area=$(gp ro.oplus.image.system_ext.area)" ;;
@@ -1239,6 +1256,8 @@ case "$c" in
   net)             cmd_net "$1" ;;
   push)            cmd_push "$1" ;;
   ai)              cmd_ai "$1" "$2" ;;
+  pending)         echo "reboot_pending=$(reboot_pending)" ;;
+  reboot)          log "reboot requested"; sync; svc power reboot </dev/null >/dev/null 2>&1 || reboot ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
   version|-v)      echo "$VER" ;;
   # v0.x compatibility
