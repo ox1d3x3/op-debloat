@@ -1,15 +1,19 @@
 #!/system/bin/sh
-# OP Debloater - remove CN GMS restrictions (systemless)
+# OP Debloater - systemless feature patcher
 #
-# China ColorOS declares two system features that put Google Play services and Google
-# apps into a restricted "China" mode:
-#     cn.google.services
-#     com.google.android.feature.services_updater
-# At post-fs-data, before
-# system_server reads its feature list, this script finds the permission/sysconfig XML
-# files that declare them, writes copies without those two <feature> lines and
-# bind-mounts the copies over the originals. Nothing on the system partitions is
-# changed: turning it off and rebooting brings the original files back.
+# Hides selected system features at post-fs-data, before system_server reads its
+# feature list. It finds the XML files that declare them, writes copies without those
+# elements and bind-mounts the copies over the originals. Nothing on the system
+# partitions is changed: turning an option off and rebooting brings the originals back.
+#
+#   gms_unlock=1  China ColorOS declares two features that put Google Play services and
+#                 Google apps into a restricted "China" mode:
+#                   cn.google.services
+#                   com.google.android.feature.services_updater
+#   ai_power=1    China region packages declare an oplus feature that routes the power
+#                 key long-press to Breeno. Without it, ColorOS opens the default
+#                 assistant (Gemini) itself:
+#                   oplus.software.speech_assist_for_breeno
 
 BASE="/data/adb/op-debloat"
 RUN="$BASE/run"
@@ -17,36 +21,48 @@ OUT="$BASE/gmsfix"
 LIST="$RUN/gmsfix.list"
 LOGF="$BASE/logs/debloater.log"
 ROOT="${OPD_GMS_ROOT:-}"      # test hook: prefix for the scanned paths
-FEAT_RE='cn\.google\.services|com\.google\.android\.feature\.services_updater'
+GMS_RE='cn\.google\.services|com\.google\.android\.feature\.services_updater'
+AI_RE='oplus\.software\.speech_assist_for_breeno'
 
 log() { printf '%s gms %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
+conf() { sed -n "s/^$1=//p" "$BASE/config" 2>/dev/null | tail -n 1; }
+
+# the features to hide, from the enabled options
+want_re() {
+  re=""
+  [ "$(conf gms_unlock)" = 1 ] && re="$GMS_RE"
+  [ "$(conf ai_power)" = 1 ] && re="${re:+$re|}$AI_RE"
+  echo "$re"
+}
 
 scan_dirs() {
   for p in /system /system_ext /product /vendor /odm \
            /my_product /my_bigball /my_heytap /my_stock /my_region /my_company \
            /my_preload /my_carrier /my_engineering /my_manifest /my_custom; do
-    for d in "$ROOT$p/etc/permissions" "$ROOT$p/etc/sysconfig"; do
+    for d in "$ROOT$p/etc/permissions" "$ROOT$p/etc/sysconfig" "$ROOT$p/etc/extension"; do
       [ -d "$d" ] && echo "$d"
     done
   done
 }
 
-find_files() {  # every xml declaring one of the features, de-duplicated by real path
+find_files() {  # $1 = regex; every xml declaring a match, de-duplicated by real path
   for d in $(scan_dirs); do
-    grep -lE "$FEAT_RE" "$d"/*.xml 2>/dev/null
+    grep -lE "name=\"($1)\"" "$d"/*.xml 2>/dev/null
   done | while IFS= read -r f; do readlink -f "$f"; done | sort -u
 }
 
 apply() {
   mkdir -p "$RUN" "${LOGF%/*}"
   rm -rf "$OUT"; mkdir -p "$OUT"; : >"$LIST"
+  re="$(want_re)"
+  [ -n "$re" ] || return 0
   n=0
-  for f in $(find_files); do
+  for f in $(find_files "$re"); do
     dst="$OUT/$(printf '%s' "$f" | tr '/' '_')"
-    # drop only the two <feature .../> elements, keep everything else in the file
-    sed -E 's#<feature[^>]*name="('"$FEAT_RE"')"[^>]*/>##g; s#<feature[^>]*name="('"$FEAT_RE"')"[^>]*>[[:space:]]*</feature>##g' \
+    # drop only the matching <feature/> or <oplus-feature/> elements, keep everything else
+    sed -E 's#<(oplus-)?feature[^>]*name="('"$re"')"[^>]*/>##g; s#<(oplus-)?feature[^>]*name="('"$re"')"[^>]*>[[:space:]]*</(oplus-)?feature>##g' \
       "$f" >"$dst" 2>/dev/null
-    if [ ! -s "$dst" ] || grep -qE "name=\"($FEAT_RE)\"" "$dst"; then
+    if [ ! -s "$dst" ] || grep -qE "name=\"($re)\"" "$dst"; then
       log "skip $f (unexpected format)"; rm -f "$dst"; continue
     fi
     chown 0:0 "$dst"; chmod 0644 "$dst"
@@ -58,23 +74,24 @@ apply() {
       log "mount failed for $f"
     fi
   done
-  log "CN GMS restriction removed from $n file(s)"
+  log "features hidden in $n file(s)"
 }
 
 status() {
-  on="$(sed -n 's/^gms_unlock=//p' "$BASE/config" 2>/dev/null | tail -n 1)"
   feat="$(cmd package has-feature cn.google.services </dev/null 2>/dev/null | cat)"
   case "$feat" in *true*) restricted=1 ;; *false*) restricted=0 ;; *) restricted="?" ;; esac
-  echo "gms_unlock=${on:-0}"
+  echo "gms_unlock=$(conf gms_unlock)"
   echo "gms_restricted=$restricted"
-  echo "gms_files=$(find_files | grep -c .)"
+  echo "gms_files=$(find_files "$GMS_RE" | grep -c .)"
   m="$(grep -c . "$LIST" 2>/dev/null)"
   echo "gms_mounted=${m:-0}"
+  # the live files show the patched copies once mounted, so this is the real state
+  echo "ai_breeno=$(find_files "$AI_RE" | grep -c .)"
 }
 
 case "$1" in
   apply)  apply ;;
   status) status ;;
-  files)  find_files ;;
+  files)  find_files "$(want_re)" ;;
   *)      echo "usage: gmsfix apply|status|files" ;;
 esac

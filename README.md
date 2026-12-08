@@ -38,6 +38,9 @@
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
 - **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
+- **AI and gestures.**
+  - *Hold power for Gemini:* long-press power opens Gemini instead of Breeno, using ColorOS's own Gemini path (no LSPosed). Systemless; originals restored when turned off.
+  - *Circle to Search on the gesture bar:* switch for the built-in long-press, where the system supports it.
 - **China ROM tools.**
   - *Remove CN GMS restrictions:* hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
   - *Reliable Google push:* keeps Google Play services out of Doze and the app freezer 24/7.
@@ -113,6 +116,8 @@ debloater export                export removed list
 debloater dns adguard           Private DNS preset (or off / <host>)
 debloater dexopt                optimise (recompile) all apps, like the overnight job; needs charging
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
+debloater ai power on           hold power for Gemini instead of Breeno (reboot to apply)
+debloater ai cts on|off         Circle to Search on the gesture bar
 debloater push on               keep Google Play services awake 24/7 (reliable notifications)
 debloater net on                global connection check and time servers (off restores the originals)
 debloater config set mode disable

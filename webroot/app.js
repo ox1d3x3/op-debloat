@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.1.6";
+const VERSION = "1.2.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -762,6 +762,25 @@ function renderTools() {
   $("#cnHint").textContent = i.converted === "1"
     ? "This Global phone runs the China ROM. The tools below bring back the Google behaviour of the Global ROM."
     : "China ROM detected. Turn these on if you use Google apps outside China.";
+  // AI and gestures
+  const aiP = i.ai_power === "1", gsa = i.ai_gsa === "1", breeno = Number(i.ai_breeno) || 0;
+  $("#aiPower").checked = aiP;
+  $("#aiPower").disabled = !gsa && !aiP;
+  $("#aiPowerState").textContent =
+    !gsa ? "Install the Google app (Gemini) first."
+    : aiP && !breeno && i.ai_assistant === "1" ? "✅ Holding power opens Gemini."
+    : aiP && breeno ? "Turned on. Reboot to apply."
+    : aiP ? "⛔ Gemini isn't the default assistant. Turn this off and on again."
+    : breeno ? "Off. Holding power opens Breeno."
+    : "Off. Holding power opens the default assistant or the power menu.";
+  const ctsN = i.ai_cts_native === "1";
+  $("#aiCts").checked = ctsN && i.ai_navi !== "0";
+  $("#aiCts").disabled = !ctsN;
+  $("#aiCtsState").textContent = ctsN
+    ? (i.ai_navi === "0" ? "Off." : "✅ On. Long-press the gesture bar.")
+    : i.ai_area === "domestic"
+      ? "Not available on the China system build: ColorOS uses this gesture for its own screen recognition."
+      : "This ROM doesn't include Circle to Search.";
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
   $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. " : "⛔ Not run on this system build yet. ")
     + (last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "");
@@ -925,6 +944,26 @@ function wire() {
     if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not change setting"); }
     S.info.net_global = on ? "1" : "0";
     toast(on ? "Using global connection check and time servers" : "Original servers restored");
+    renderTools();
+  };
+  $("#aiPower").onchange = async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    const r = await eng(["ai", "power", on ? "on" : "off"]);
+    e.target.disabled = false;
+    if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast((r.stdout || "").replace(/^E\s*/, "").trim() || "Could not change setting"); }
+    S.info.ai_power = on ? "1" : "0";
+    if (on) S.info.ai_assistant = "1";
+    toast(on ? "Gemini set as assistant. Reboot to use the power key." : "Original assistant restored. Reboot to finish.");
+    renderTools();
+  };
+  $("#aiCts").onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await eng(["ai", "cts", on ? "on" : "off"]);
+    if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not change setting"); }
+    S.info.ai_cts = on ? "1" : "0";
+    S.info.ai_navi = on ? "1" : "0";
+    toast(on ? "Circle to Search on" : "Circle to Search off");
     renderTools();
   };
   $("#btnDexopt").onclick = async () => {

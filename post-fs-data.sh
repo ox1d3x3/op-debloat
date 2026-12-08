@@ -10,10 +10,10 @@ mkdir -p "$BASE"
 # reused pid can't make the watcher or a task look alive.
 rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/lock" \
        "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" \
-       "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" 2>/dev/null
+       "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" "$BASE/run/ai.status" 2>/dev/null
 
-# Remove CN GMS restrictions (must happen before system_server reads its features)
-if grep -q '^gms_unlock=1' "$BASE/config" 2>/dev/null && [ -f "$MODDIR/bin/gmsfix" ]; then
+# Hide system features (CN GMS restrictions, Breeno power key) before system_server reads them
+if grep -qE '^(gms_unlock|ai_power)=1' "$BASE/config" 2>/dev/null && [ -f "$MODDIR/bin/gmsfix" ]; then
   sh "$MODDIR/bin/gmsfix" apply
 fi
 
