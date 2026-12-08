@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.1.6"
+VER="1.2.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -534,6 +534,7 @@ cmd_info() {
   gms_status
   cmd_net status
   cmd_push status
+  cmd_ai status x | grep -v '^gms_\|^ai_breeno='
   hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
@@ -820,9 +821,15 @@ status_line() {
     *) g="?" ;;
   esac
   d=0; [ -f "$STATE" ] && d=$(grep -c . "$STATE")
+  a=""
+  if [ "$(conf_get ai_power 0)" = 1 ]; then
+    if [ "${ai_breeno:-0}" != 0 ]; then a=" | Gemini key: ⛔ reboot to apply"
+    elif [ "$(role_holder)" = "$GSA" ]; then a=" | Gemini key: ✅"
+    else a=" | Gemini key: ⛔ not default assistant"; fi
+  fi
   pl() { [ "$1" = 1 ] && echo "1 app" || echo "$1 apps"; }
-  printf 'System Watcher: %s | System optimised: %s | GMS restrictions: %s | Debloated: %s | No Sleep: %s' \
-    "$w" "$o" "$g" "$(pl "$d")" "$(pl "${ns_apps:-0}")"
+  printf 'System Watcher: %s | System optimised: %s | GMS restrictions: %s | Debloated: %s | No Sleep: %s%s' \
+    "$w" "$o" "$g" "$(pl "$d")" "$(pl "${ns_apps:-0}")" "$a"
 }
 
 # root manager helper that supports a live description (KernelSU family / APatch)
@@ -919,6 +926,100 @@ cmd_push() {
     off) sh "$SELFDIR/nosleep" remove "$PUSH_PKG" >/dev/null; log "push: off"; echo "OK off" ;;
     *)   grep -q "^$(re_esc "$PUSH_PKG")${TAB}agg$TAB" "$BASE/nosleep.tsv" 2>/dev/null && echo "push=1" || echo "push=0"
          [ -n "$(cmd package path "$PUSH_PKG" </dev/null 2>/dev/null | cat | head -n 1)" ] && echo "push_avail=1" || echo "push_avail=0" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- AI and gestures
+# Hold power for Gemini: ColorOS opens the default assistant on a power long-press unless
+# the region package declares the Breeno feature. The feature patcher hides that feature
+# at boot (reboot to apply); here Gemini is made the default assistant and the power key
+# is set to "assistant". Circle to Search on the gesture bar / home key is native on
+# export (Global/EU) system builds and is controlled by two settings.
+# Every value changed is recorded first and put back exactly when turned off.
+GSA="com.google.android.googlequicksearchbox"
+GSA_VIS="$GSA/com.google.android.voiceinteraction.GsaVoiceInteractionService"
+ASSIST_ROLE="android.app.role.ASSISTANT"
+AIO="$BASE/ai.orig"
+AI_POWER_KEYS="assistant voice_interaction_service disable_google_asssist_power_wakeup"
+AI_CTS_KEYS="circle_to_search_enable_navi circle_to_search_enable_home"
+
+ssget() { settings get secure "$1" </dev/null 2>/dev/null | cat; }
+ssput() { case "$2" in ""|null) settings delete secure "$1" ;; *) settings put secure "$1" "$2" ;; esac </dev/null >/dev/null 2>&1; }
+role_holder() { cmd role get-role-holders "$ASSIST_ROLE" </dev/null 2>/dev/null | cat | tr -d '[] ' | head -n 1; }
+gsa_installed() { [ -n "$(cmd package path "$GSA" </dev/null 2>/dev/null | cat | head -n 1)" ]; }
+
+ai_record() {  # $1 = group (power|cts), then keys; first value wins, never overwritten
+  g="$1"; shift
+  for k in "$@"; do
+    grep -q "^$g$TAB$k$TAB" "$AIO" 2>/dev/null || printf '%s\t%s\t%s\n' "$g" "$k" "$(ssget "$k")" >>"$AIO"
+  done
+}
+ai_restore() {  # $1 = group
+  [ -s "$AIO" ] || return 0
+  while IFS="$TAB" read -r g k v; do
+    [ "$g" = "$1" ] || continue
+    case "$k" in
+      @role) cur="$(role_holder)"
+             if [ -n "$v" ]; then [ "$cur" = "$v" ] || cmd role add-role-holder --user 0 "$ASSIST_ROLE" "$v" </dev/null >/dev/null 2>&1
+             elif [ "$cur" = "$GSA" ]; then cmd role remove-role-holder --user 0 "$ASSIST_ROLE" "$GSA" </dev/null >/dev/null 2>&1; fi ;;
+      *) ssput "$k" "$v" ;;
+    esac
+  done <"$AIO"
+  grep -v "^$1$TAB" "$AIO" >"$AIO.tmp" 2>/dev/null; mv -f "$AIO.tmp" "$AIO"; [ -s "$AIO" ] || rm -f "$AIO"
+}
+
+ai_power_apply() {
+  gsa_installed || return 1
+  grep -q "^power$TAB@role$TAB" "$AIO" 2>/dev/null || printf 'power\t@role\t%s\n' "$(role_holder)" >>"$AIO"
+  ai_record power $AI_POWER_KEYS
+  [ "$(role_holder)" = "$GSA" ] || cmd role add-role-holder --user 0 "$ASSIST_ROLE" "$GSA" </dev/null >/dev/null 2>&1
+  [ "$(ssget assistant)" = "$GSA_VIS" ] || ssput assistant "$GSA_VIS"
+  [ "$(ssget voice_interaction_service)" = "$GSA_VIS" ] || ssput voice_interaction_service "$GSA_VIS"
+  # 0 = long-press opens the assistant (-1 shows a setup page, 1 the power menu)
+  [ "$(ssget disable_google_asssist_power_wakeup)" = 0 ] || ssput disable_google_asssist_power_wakeup 0
+  return 0
+}
+ai_cts_apply() {
+  ai_record cts $AI_CTS_KEYS
+  for k in $AI_CTS_KEYS; do [ "$(ssget "$k")" = 1 ] || ssput "$k" 1; done
+}
+
+# Circle to Search is native when the system build is export (not "domestic") and the
+# ROM declares the Circle to Search feature.
+cts_native() {
+  [ "$(gp ro.oplus.image.system_ext.area)" != "domestic" ] || return 1
+  cmd package has-feature com.google.android.feature.CONTEXTUAL_SEARCH </dev/null 2>/dev/null | cat | grep -q true
+}
+
+cmd_ai() {
+  case "$1 $2" in
+    "power on")
+      gsa_installed || { echo "E The Google app is not installed"; return 1; }
+      conf_set ai_power 1; ai_power_apply; rm -f "$RUN/gms.status"
+      log "ai: hold power for Gemini on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
+    "power off")
+      conf_set ai_power 0; ai_restore power; rm -f "$RUN/gms.status"
+      log "ai: hold power for Gemini off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
+    "cts on")
+      conf_set ai_cts 1; ai_cts_apply; log "ai: Circle to Search on the gesture bar on"; echo "OK on" ;;
+    "cts off")  # an explicit off (the system default is on); originals still come back on uninstall
+      conf_set ai_cts 0; ai_record cts $AI_CTS_KEYS
+      for k in $AI_CTS_KEYS; do ssput "$k" 0; done
+      log "ai: Circle to Search on the gesture bar off"; echo "OK off" ;;
+    "reapply "*)  # boot: the ROM may reset the assistant or the switches
+      [ "$(conf_get ai_power 0)" = 1 ] && ai_power_apply
+      [ "$(conf_get ai_cts 0)" = 1 ] && ai_cts_apply
+      return 0 ;;
+    *)
+      eval "$(gms_status)"
+      echo "ai_power=$(conf_get ai_power 0)"
+      echo "ai_cts=$(conf_get ai_cts 0)"
+      gsa_installed && echo "ai_gsa=1" || echo "ai_gsa=0"
+      [ "$(role_holder)" = "$GSA" ] && echo "ai_assistant=1" || echo "ai_assistant=0"
+      echo "ai_breeno=${ai_breeno:-0}"
+      echo "ai_navi=$(ssget circle_to_search_enable_navi)"
+      cts_native && echo "ai_cts_native=1" || echo "ai_cts_native=0"
+      echo "ai_area=$(gp ro.oplus.image.system_ext.area)" ;;
   esac
 }
 
@@ -1080,6 +1181,9 @@ Usage: debloater [command] [args]
   dns    adguard|family|cloudflare|quad9|mullvad|nextdns|off|<host>
   dexopt [--force]             optimise (recompile) all apps, like the overnight job; needs charging
   gms on|off|status            remove the CN GMS restriction flags (China ColorOS; reboot to apply)
+  ai power on|off              hold power for Gemini instead of Breeno (reboot to apply)
+  ai cts on|off                Circle to Search on the gesture bar / home key
+  ai status                    AI and gestures status
   config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
   nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
 Catalog: rom=auto|cn|glo (active: $ROM)
@@ -1134,6 +1238,7 @@ case "$c" in
   desc)            desc_update; cat "$RUN/desc.last" 2>/dev/null; echo ;;
   net)             cmd_net "$1" ;;
   push)            cmd_push "$1" ;;
+  ai)              cmd_ai "$1" "$2" ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
   version|-v)      echo "$VER" ;;
   # v0.x compatibility

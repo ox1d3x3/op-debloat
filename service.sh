@@ -74,6 +74,9 @@ fi
 # --- China ROM tools: put the global connectivity check / time servers back if reset ---
 grep -q '^net_global=1' "$BASE/config" 2>/dev/null && sh "$ENG" net reapply >/dev/null 2>&1
 
+# --- AI and gestures: keep Gemini as assistant and the switches on if the ROM reset them ---
+grep -qE '^ai_(power|cts)=1' "$BASE/config" 2>/dev/null && sh "$ENG" ai reapply >/dev/null 2>&1
+
 # --- module page status line ---
 sh "$ENG" desc >/dev/null 2>&1
 exit 0

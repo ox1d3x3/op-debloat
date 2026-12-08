@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1160" />
+  <link rel="stylesheet" href="style.css?v=1200" />
 </head>
 <body>
   <div class="app" id="app">
@@ -262,6 +262,16 @@
         </div>
 
         <div class="card">
+          <div class="card-title">AI and gestures</div>
+          <label class="setting"><span><b>Hold power for Gemini</b><small>Long-press the power button to open Gemini instead of Breeno, with the normal vibration. Makes Gemini the default assistant and hides the region flag that sends the power key to Breeno. Systemless: turn it off and reboot to undo.</small></span>
+            <span class="switch"><input type="checkbox" id="aiPower" /><i></i></span></label>
+          <p class="muted" id="aiPowerState">–</p>
+          <label class="setting"><span><b>Circle to Search on the gesture bar</b><small>Long-press the gesture bar (or the home key) to search anything on screen. Built into this system; this keeps it switched on.</small></span>
+            <span class="switch"><input type="checkbox" id="aiCts" /><i></i></span></label>
+          <p class="muted" id="aiCtsState">–</p>
+        </div>
+
+        <div class="card">
           <div class="card-title">China ROM tools</div>
           <p class="muted" id="cnHint" hidden></p>
           <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot. Systemless: turn it off and reboot to undo.</small></span>
@@ -326,6 +336,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1160"></script>
+  <script type="module" src="app.js?v=1200"></script>
 </body>
 </html>
