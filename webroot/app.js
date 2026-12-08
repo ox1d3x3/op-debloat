@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -246,8 +246,33 @@ function go(view) {
   window.scrollTo({ top: 0 });
 }
 
+// options that only apply at boot: the engine compares the config with what this boot applied
+const PENDING_NAMES = { gms_unlock: "Remove CN GMS restrictions", ai_power: "Hold power for Gemini" };
+function pendingList() { return (S.info.reboot_pending || "").split(",").filter(Boolean); }
+function isPending(k) { return pendingList().includes(k); }
+function renderRebootBar() {
+  const p = pendingList();
+  $("#rebootBar").hidden = !p.length;
+  $("#rebootWhat").textContent = p.map((k) => PENDING_NAMES[k] || k).join(", ");
+}
+async function refreshPending() {
+  const r = await eng(["pending"]);
+  const m = /reboot_pending=(.*)/.exec(r.stdout || "");
+  S.info.reboot_pending = m ? m[1].trim() : "";
+  renderRebootBar();
+}
+
+function askReboot(title, text) {
+  modal({
+    title,
+    body: `<p>${text} Reboot now?</p>`,
+    buttons: [{ label: "Later" }, { label: "Reboot now", cls: "primary", onClick: () => eng(["reboot"]) }],
+  });
+}
+
 function renderAll() {
   renderHeader();
+  renderRebootBar();
   renderHome();
   renderTools();
   if (S.view === "apps") renderList(true);
@@ -745,10 +770,11 @@ function renderTools() {
   const gOn = i.gms_unlock === "1", gR = i.gms_restricted, gM = Number(i.gms_mounted) || 0;
   $("#gmsOn").checked = gOn;
   $("#gmsState").textContent =
-    gOn && gR === "0" ? `Restriction removed${gM ? ` (${gM} system file${gM > 1 ? "s" : ""} patched)` : ""}. Google Play services runs normally.`
-    : gOn ? "Turned on. Reboot to apply."
+    gOn && isPending("gms_unlock") ? "Turned on. Reboot required."
+    : gOn && gR === "0" ? `Restriction removed${gM ? ` (${gM} system file${gM > 1 ? "s" : ""} patched)` : ""}. Google Play services runs normally.`
+    : gOn ? "Turned on. Reboot required."
     : gR === "1" ? "Restriction is active on this phone."
-    : gM ? "Turned off. Reboot to restore the original files."
+    : isPending("gms_unlock") ? "Turned off. Reboot required to restore the original files."
     : gR === "0" ? "This phone isn't restricted (Global ROM), so there's nothing to remove."
     : "Status unknown.";
   // live from the No Sleep list, so removing it on the No Sleep tab turns this off too
@@ -766,10 +792,13 @@ function renderTools() {
   const aiP = i.ai_power === "1", gsa = i.ai_gsa === "1", breeno = Number(i.ai_breeno) || 0;
   $("#aiPower").checked = aiP;
   $("#aiPower").disabled = !gsa && !aiP;
+  $("#aiPowerState").classList.toggle("req", isPending("ai_power"));
+  $("#gmsState").classList.toggle("req", isPending("gms_unlock"));
   $("#aiPowerState").textContent =
     !gsa ? "Install the Google app (Gemini) first."
-    : aiP && !breeno && i.ai_assistant === "1" ? "✅ Holding power opens Gemini."
-    : aiP && breeno ? "Turned on. Reboot to apply."
+    : isPending("ai_power") ? (aiP ? "Turned on. Reboot required." : "Turned off. Reboot required to bring Breeno back.")
+    : aiP && Number(i.ai_fail) > 0 ? "⛔ This ROM's feature file couldn't be patched. Send the log."
+    : aiP && i.ai_assistant === "1" ? "✅ Holding power opens Gemini."
     : aiP ? "⛔ Gemini isn't the default assistant. Turn this off and on again."
     : breeno ? "Off. Holding power opens Breeno."
     : "Off. Holding power opens the default assistant or the power menu.";
@@ -920,13 +949,13 @@ function wire() {
     const r = await eng(["gms", on ? "on" : "off"]);
     if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not save setting"); }
     S.info.gms_unlock = on ? "1" : "0";
+    await refreshPending();
     renderTools();
-    modal({
-      title: on ? "Remove CN GMS restrictions" : "Restore CN GMS restrictions",
-      body: `<p>${on ? "The restriction flags are hidden from the next boot." : "The original system files come back on the next boot."} Reboot now?</p>`,
-      buttons: [{ label: "Later" }, { label: "Reboot now", cls: "primary", onClick: () => exec("svc power reboot || reboot") }],
-    });
+    askReboot(on ? "Remove CN GMS restrictions" : "Restore CN GMS restrictions",
+      on ? "The restriction flags are hidden from the next boot." : "The original system files come back on the next boot.");
   };
+  $("#btnReboot").onclick = () => askReboot("Reboot required",
+    "These settings take effect after a reboot: " + pendingList().map((k) => PENDING_NAMES[k] || k).join(", ") + ".");
   $("#pushOn").onchange = async (e) => {
     const on = e.target.checked;
     e.target.disabled = true;
@@ -954,8 +983,11 @@ function wire() {
     if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast((r.stdout || "").replace(/^E\s*/, "").trim() || "Could not change setting"); }
     S.info.ai_power = on ? "1" : "0";
     if (on) S.info.ai_assistant = "1";
-    toast(on ? "Gemini set as assistant. Reboot to use the power key." : "Original assistant restored. Reboot to finish.");
+    await refreshPending();
     renderTools();
+    askReboot(on ? "Hold power for Gemini" : "Hold power for Gemini off",
+      on ? "Gemini is now the default assistant. The power key switches from Breeno to Gemini after a reboot."
+         : "Your original assistant is back. The power key returns to Breeno after a reboot.");
   };
   $("#aiCts").onchange = async (e) => {
     const on = e.target.checked;

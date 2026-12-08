@@ -1,15 +1,10 @@
-## v1.2.0 - AI and gestures
+## v1.2.1 - Reboot required detection
+
+### Fixed
+- **"Reboot to apply" could stay on after rebooting.** At every boot the module now records which boot-time options it actually applied, and compares them with your settings. An option only shows "reboot required" until the reboot that applies it, and never after.
 
 ### New
-- **Hold power for Gemini** (Tools > AI and gestures). Long-press the power button to open Gemini instead of Breeno, with the normal vibration.
-  - Uses ColorOS's own Gemini path: no LSPosed or Xposed needed.
-  - Hides the region feature that sends the power key to Breeno, at boot and systemless. Turn it off and reboot to undo.
-  - Makes Gemini the default assistant and sets the power key to "assistant". The original assistant and settings are recorded and restored exactly when turned off or when the module is removed.
-  - Re-applied at boot if the ROM resets it.
-  - Works on China and Global ROMs with the Google app installed.
-- **Circle to Search on the gesture bar.** A switch for the built-in long-press on the gesture bar or home key.
-  - The card shows whether this system supports it. On the China system build, ColorOS uses this gesture for its own screen recognition, so it is not offered there.
-- **Module status line** shows "Gemini key" when the power key option is on.
-
-### Changed
-- The systemless feature patcher (used by Remove CN GMS restrictions) now also handles ColorOS feature files, and applies all enabled options in one pass.
+- **Reboot required banner** at the top of the WebUI, naming the settings that wait for a reboot, with a **Reboot now** button.
+- Turning on Hold power for Gemini or Remove CN GMS restrictions now asks whether to reboot now or later.
+- Status texts and the module page say "reboot required" for these options. If the ROM's feature file can't be patched, the module page says so instead of showing a tick.
+- Terminal: `debloater pending` (settings waiting for a reboot) and `debloater reboot`.
