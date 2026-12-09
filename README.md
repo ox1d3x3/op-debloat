@@ -30,6 +30,8 @@
   - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
   - Plus your own profiles saved from any selection.
 - **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
+- **Catalog updates.** The app lists can be updated from GitHub in the WebUI (checked once a day), without a module update.
+- **Keep accessibility services on.** The watcher turns chosen accessibility services back on when ColorOS switches them off.
 - **Export / Import.**
   - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
   - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
@@ -88,6 +90,8 @@ A light watcher runs every 60 s (30 s when an Aggressive app is set, every 5 min
 - thaws the app if the system freezes it;
 - starts the app if it isn't running. It tries silently first (through the app's content provider, then the boot signal). Apps that can only start by being opened, such as YouTube, are opened and sent back to the home screen. By default that only happens while the screen is off; you can change it to *Any time* or *Never*;
 - for Aggressive apps, lowers the memory-kill priority.
+
+The **Watcher battery use** card shows its checks per hour, CPU time and share of one CPU core, measured from the system.
 
 Smart extras:
 - **Stay awake while charging:** at bedtime, Optimised apps keep running while the phone is on the charger.
