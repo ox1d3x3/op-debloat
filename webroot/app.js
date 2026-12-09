@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -181,6 +181,7 @@ async function boot() {
       go(location.hash.slice(1) || "home");
       loadLabels();
       reload(false);   // fresh data replaces the cached view in a moment
+      autoCheckCatalog();
       return;
     } catch { /* cache unusable: fall through to a normal start */ }
   }
@@ -191,6 +192,7 @@ async function boot() {
   wire();
   go(location.hash.slice(1) || "home");
   loadLabels();
+  autoCheckCatalog();
 }
 
 const INIT_KEY = "opd.init";
@@ -267,6 +269,7 @@ function go(view) {
   for (const b of $$(".tabbar button")) b.classList.toggle("on", b.dataset.tab === view);
   history.replaceState(null, "", "#" + view);
   if (view === "apps") renderList(true);
+  if (view === "nosleep") a11yRefresh();
   if (view === "profiles") renderProfiles();
   if (view === "nosleep") { renderNoSleep(); nsRefresh(); }
   nsPoll(view === "nosleep");
@@ -480,6 +483,7 @@ function renderProfiles() {
     ? `${name(i.catalog)} · auto-detected from region ${i.region || "?"}`
     : `${name(i.catalog)} · set manually (this phone looks ${i.catalog_auto === "cn" ? "CN" : "Global"})`;
   for (const b of $$("#segRom button")) b.classList.toggle("on", b.dataset.v === (i.catalog_setting || "auto"));
+  renderCatalog();
   const box = $("#profList");
   box.innerHTML = S.profiles.map((p, i) => {
     const st = profStats(p);
@@ -789,6 +793,87 @@ async function scanImports() {
 }
 
 
+
+// ------------------------------------------------------------------ catalog updates from GitHub
+const CAT_URL = "https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/data/";
+const CAT_FILES = ["catalog-cn.tsv", "catalog-glo.tsv", "profiles.conf", "protected.txt"];
+const CAT_DIR = "/data/adb/op-debloat/run/catup";
+function renderCatalog() {
+  const i = S.info;
+  const t = Number(i.catalog_time) || 0;
+  $("#catSub").textContent = i.catalog_src === "updated"
+    ? `${i.catalog_n || "?"} apps · updated from GitHub ${t ? new Date(t * 1000).toLocaleDateString() : ""}`
+    : `${i.catalog_n || "?"} apps · bundled with v${VERSION}`;
+  $("#btnCatReset").hidden = i.catalog_src !== "updated";
+}
+async function checkCatalog(manual) {
+  const btn = $("#btnCatCheck");
+  if (manual) { btn.disabled = true; btn.textContent = "Checking…"; }
+  try {
+    const files = {};
+    for (const f of CAT_FILES) {
+      const res = await fetch(CAT_URL + f + "?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error(f + ": HTTP " + res.status);
+      files[f] = await res.text();
+    }
+    await exec(`mkdir -p ${q(CAT_DIR)}`);
+    for (const f of CAT_FILES) if (!(await putFile(`${CAT_DIR}/${f}`, files[f]))) throw new Error("could not save " + f);
+    const r = await eng(["catalog-install", CAT_DIR]);
+    try { localStorage.setItem("opd.catcheck", String(Date.now())); } catch {}
+    if (!r.stdout.includes("OK")) throw new Error((r.stdout + r.stderr).replace(/^E\t|^\[!\]\s*/m, "").trim());
+    const m = /new_cn=(\d+) new_glo=(\d+)/.exec(r.stdout);
+    if (r.stdout.includes("updated")) {
+      const n = m ? Number(S.info.catalog === "cn" ? m[1] : m[2]) : 0;
+      toast(n ? `Catalog updated: ${n} new app${n === 1 ? "" : "s"}` : "Catalog updated");
+      await reload(false);
+    } else if (manual) toast("The catalog is up to date");
+  } catch (e) {
+    if (manual) toast("Couldn't check: " + String(e.message || e).slice(0, 80));
+  } finally {
+    if (manual) { btn.disabled = false; btn.textContent = "Check for updates"; }
+  }
+}
+function autoCheckCatalog() {
+  let last = 0;
+  try { last = Number(localStorage.getItem("opd.catcheck")) || 0; } catch {}
+  if (Date.now() - last > 864e5) setTimeout(() => checkCatalog(false), 4000);
+}
+
+// ------------------------------------------------------------------ accessibility services + watcher cost
+async function a11yRefresh() {
+  const r = await eng(["nosleep", "a11y", "list"]);
+  const rows = r.stdout.split("\n").filter((l) => l.startsWith("A|")).map((l) => {
+    const [, comp, en, kept] = l.split("|");
+    return { comp, pkg: comp.split("/")[0], cls: comp.split("/")[1] || "", on: en === "1", kept: kept === "1" };
+  });
+  S.a11y = rows;
+  renderA11y();
+}
+function renderA11y() {
+  const box = $("#a11yList");
+  const rows = S.a11y || [];
+  if (!rows.length) { box.innerHTML = `<div class="muted">No accessibility services installed.</div>`; return; }
+  box.innerHTML = rows.map((a, i) => `<div class="reqrow">
+      <div><b>${esc(nsLabel(a.pkg))}</b>
+        <small>${esc(a.cls.split(".").pop())} · ${a.on ? "on" : "off"}${a.kept ? " · kept on" : ""}</small></div>
+      <label class="switch"><input type="checkbox" data-a11y="${i}" ${a.kept ? "checked" : ""} /><i></i></label>
+    </div>`).join("");
+}
+function renderCost() {
+  const st = S.ns?.st || {};
+  const box = $("#nsCost");
+  if (st.daemon !== "1") { box.textContent = "The watcher isn't running (no apps to keep awake)."; return; }
+  const cpu = (Number(st.cpu) || 0) / 100, age = Number(st.age) || 0, iv = Number(st.iv) || 60;
+  const dur = age >= 3600 ? `${Math.floor(age / 3600)}h ${Math.floor((age % 3600) / 60)}m` : `${Math.max(1, Math.floor(age / 60))}m`;
+  const pct = age ? (cpu / age) * 100 : 0;
+  box.innerHTML = `<div class="costgrid">
+      <div><b>${Math.round(3600 / iv)}/h</b><small>checks (every ${iv} s)</small></div>
+      <div><b>${cpu.toFixed(1)} s</b><small>CPU in ${dur}</small></div>
+      <div><b>${pct < 0.01 ? "<0.01" : pct.toFixed(2)}%</b><small>of one CPU core</small></div>
+      <div><b>${Number(st.revived) || 0} / ${Number(st.a11y_fixes) || 0}</b><small>apps revived / services back on (since boot)</small></div>
+    </div>`;
+}
+
 // ------------------------------------------------------------------ full setup backup
 const SETUP_LABELS = {
   mode: "Removal method", rom: "Catalog", reapply_boot: "Re-apply on boot", bootguard: "Boot-loop guard",
@@ -1092,6 +1177,22 @@ function wire() {
     if (!S.selected.size) return toast("Select apps in the Apps tab first");
     showExportResult(await eng(["export", "--label", "selection", ...S.selected]));
   };
+  $("#btnCatCheck").onclick = () => checkCatalog(true);
+  $("#btnCatReset").onclick = async () => {
+    const r = await eng(["catalog-reset"]);
+    if (r.stdout.includes("OK")) { toast("Using the catalog bundled with the module"); await reload(false); }
+  };
+  $("#a11yList").onchange = async (e) => {
+    const c = e.target.closest("input[data-a11y]"); if (!c) return;
+    const a = S.a11y[+c.dataset.a11y];
+    c.disabled = true;
+    const r = await eng(["nosleep", "a11y", c.checked ? "keep" : "unkeep", a.comp]);
+    c.disabled = false;
+    if (!r.stdout.includes("OK")) { c.checked = !c.checked; return toast("Could not change setting"); }
+    toast(c.checked ? `${nsLabel(a.pkg)} is kept on` : `${nsLabel(a.pkg)} no longer kept on`);
+    await a11yRefresh();
+    nsRefresh();
+  };
   $("#btnSetupExport").onclick = async () => {
     const r = await eng(["setup-export"]);
     const files = r.stdout.split("\n").filter((l) => l.startsWith("FILE ")).map((l) => l.slice(5));
@@ -1296,6 +1397,8 @@ function nsLabel(p) {
 }
 
 function renderNoSleep() {
+  renderCost();
+  renderA11y();
   const st = S.ns.st;
   const on = st.on !== "0";
   const [t1, t2] = NS_PHASE[st.phase] || NS_PHASE.off;

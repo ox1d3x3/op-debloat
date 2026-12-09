@@ -28,6 +28,7 @@ PIDF="$RUN/ns.pid"
 CG="${OPD_CGROOT:-/sys/fs/cgroup}"
 FZ="${OPD_FREEZER:-/dev/freezer}"
 PROCFS="${OPD_PROC:-/proc}"
+A11Y="$BASE/a11y.keep"          # accessibility services to keep on (one component per line)
 PSY="${OPD_PSY:-/sys/class/power_supply/battery}"
 TAB="$(printf '\t')"
 UIDN=0
@@ -289,6 +290,7 @@ start_app() {
   p="$1"; HOW=""
   discover "$p"
   date +%s >"$NSD/$p.r"
+  n="$(cat "$RUN/ns.revives" 2>/dev/null)"; echo $(( ${n:-0} + 1 )) >"$RUN/ns.revives"
   if [ "$2" = manual ] || [ ! -f "$NSD/$p.nl" ]; then
     if try_silent "$p"; then
       rm -f "$NSD/$p.f" "$NSD/$p.nl"; echo "$HOW" >"$NSD/$p.m"
@@ -376,6 +378,73 @@ tick() {
   rm -rf "$RUN/ns.lock"
 }
 
+
+# ------------------------------------------------------------------ keep accessibility services on
+# ColorOS turns accessibility services off when it kills their app. The watcher puts the
+# chosen ones back into enabled_accessibility_services (each check, one settings read).
+ns_active() { [ -s "$NSL" ] && [ "$NS_ON" = 1 ]; }
+need_daemon() { ns_active || [ -s "$A11Y" ]; }
+a11y_norm() {  # pkg/.Cls -> pkg/pkg.Cls
+  case "$1" in */.*) echo "${1%%/*}/${1%%/*}${1#*/}" ;; *) echo "$1" ;; esac
+}
+a11y_enabled() { settings get secure enabled_accessibility_services </dev/null 2>/dev/null | cat; }
+a11y_has() {  # $1 = current setting, $2 = component
+  _want="$(a11y_norm "$2")"
+  for _x in $(printf '%s' "$1" | tr ':' ' '); do [ "$(a11y_norm "$_x")" = "$_want" ] && return 0; done
+  return 1
+}
+a11y_check() {
+  [ -s "$A11Y" ] || return 0
+  cur="$(a11y_enabled)"; [ "$cur" = null ] && cur=""
+  add=""
+  while IFS= read -r _k; do
+    [ -z "$_k" ] && continue
+    a11y_has "$cur" "$_k" || add="$add${add:+:}$_k"
+  done <"$A11Y"
+  [ -n "$add" ] || return 0
+  settings put secure enabled_accessibility_services "${cur:+$cur:}$add" </dev/null >/dev/null 2>&1
+  settings put secure accessibility_enabled 1 </dev/null >/dev/null 2>&1
+  log "a11y    turned back on: $add"
+  n="$(cat "$RUN/a11y.fixes" 2>/dev/null)"; echo $(( ${n:-0} + 1 )) >"$RUN/a11y.fixes"
+}
+cmd_a11y() {
+  case "$1" in
+    list)
+      cur="$(a11y_enabled)"
+      cmd package query-services --components -a android.accessibilityservice.AccessibilityService </dev/null 2>/dev/null | cat \
+        | grep '/' | sed 's/^ *//' | sort -u | while IFS= read -r comp; do
+          e=0; a11y_has "$cur" "$comp" && e=1
+          k=0; grep -qxF "$comp" "$A11Y" 2>/dev/null && k=1
+          echo "A|$comp|$e|$k"
+        done
+      echo "F|$(cat "$RUN/a11y.fixes" 2>/dev/null || echo 0)" ;;
+    keep)
+      comp="$2"; case "$comp" in */*) ;; *) die "usage: a11y keep pkg/class" ;; esac
+      grep -qxF "$comp" "$A11Y" 2>/dev/null || echo "$comp" >>"$A11Y"
+      log "a11y    keep on: $comp"; a11y_check; start_daemon; echo "OK" ;;
+    unkeep)
+      [ -f "$A11Y" ] && { grep -vxF "$2" "$A11Y" >"$A11Y.tmp"; mv -f "$A11Y.tmp" "$A11Y"; }
+      [ -s "$A11Y" ] || rm -f "$A11Y"
+      log "a11y    no longer kept: $2"; echo "OK" ;;
+    *) echo "usage: nosleep a11y list | keep pkg/class | unkeep pkg/class" ;;
+  esac
+}
+
+# ------------------------------------------------------------------ watcher battery report
+# CPU time of the watcher and everything it ran (reaped children), from /proc.
+watcher_cost() {
+  dp="$(daemon_pid)" || return 0
+  st="$(cat "$PROCFS/$dp/stat" 2>/dev/null)" || return 0
+  # fields after the ")" of the command name: 14-17 cpu ticks, 22 start time
+  set -- $(printf '%s' "${st##*) }")
+  cpu=$(( ${12:-0} + ${13:-0} + ${14:-0} + ${15:-0} ))
+  start=${20:-0}
+  up="$(cut -d. -f1 "$PROCFS/uptime" 2>/dev/null)"
+  age=$(( ${up:-0} - start / 100 )); [ "$age" -lt 1 ] && age=1
+  echo "S|cpu=$cpu"
+  echo "S|age=$age"
+}
+
 # ------------------------------------------------------------------ daemon
 # The watcher is healthy when its pid is really a "nosleep daemon" process and it
 # has beaten (finished a loop) within the last 4 minutes.
@@ -401,17 +470,22 @@ daemon() {
   while :; do
     date +%s >"$RUN/ns.beat"
     conf_load
-    if [ ! -s "$NSL" ] || [ "$NS_ON" != 1 ]; then
+    if ! ns_active; then
       for p in $(cat "$NSA" 2>/dev/null); do release "$p" "disabled"; done
-      rm -f "$PIDF" "$RUN/ns.iv"; log "daemon exit (nothing to keep awake)"; exit 0
+      if ! need_daemon; then
+        rm -f "$PIDF" "$RUN/ns.iv"; log "daemon exit (nothing to keep awake)"; exit 0
+      fi
+    else
+      tick
     fi
-    tick
+    a11y_check
     log_rotate
     # Interval: 30 s with Aggressive apps, 60 s otherwise. When nothing needs to be awake
     # (bedtime, low battery) the watcher only checks every 5 minutes for the phase to change.
     if [ ! -s "$NSA" ]; then iv=300
     elif grep -q "${TAB}agg$TAB" "$NSL"; then iv=30
     else iv=60; fi
+    [ -s "$A11Y" ] && [ "$iv" -gt 60 ] && iv=60   # accessibility services: back within a minute
     iv="${OPD_INTERVAL:-$iv}"
     [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
     # refresh the module status line about every 5 minutes (it only writes when it changed)
@@ -425,8 +499,8 @@ daemon() {
 }
 
 start_daemon() {
-  [ -s "$NSL" ] || return 0
-  [ "$(conf_get ns_on 1)" = 1 ] || return 0
+  conf_load
+  need_daemon || return 0
   daemon_healthy && return 0
   # alive but stuck (no heartbeat): replace it
   if dp="$(daemon_pid)"; then
@@ -477,7 +551,7 @@ cmd_remove() {
     log "remove  $p"
     echo "R	$p	ok	removed"
   done
-  [ -s "$NSL" ] || stop_daemon
+  [ -s "$NSL" ] || [ -s "$A11Y" ] || stop_daemon
   sh "${SELF%/*}/debloater" desc >/dev/null 2>&1
 }
 
@@ -503,12 +577,12 @@ cmd_set() {  # key value
   conf_set "$k" "$v"
   echo "OK $k=$v"
   conf_load
-  if [ "$NS_ON" = 1 ]; then tick; start_daemon; else cmd_release_all "turned off"; fi
+  if [ "$NS_ON" = 1 ]; then tick; start_daemon; else cmd_release_all "turned off"; start_daemon; fi
 }
 
 cmd_webdump() {
   # self-heal: the watcher should be running whenever there is something to keep awake
-  if [ -s "$NSL" ] && [ "$NS_ON" = 1 ] && ! daemon_healthy; then
+  if need_daemon && ! daemon_healthy; then
     log "watcher was not running, restarting"
     start_daemon
   fi
@@ -528,6 +602,11 @@ cmd_webdump() {
   echo "S|phase=$PHASE"
   echo "S|now=$(now_hhmm)"
   echo "S|beat=$(stamp_age "$RUN/ns.beat")"
+  echo "S|iv=$(cat "$RUN/ns.iv" 2>/dev/null)"
+  [ -n "$dp" ] && watcher_cost
+  echo "S|revived=$(cat "$RUN/ns.revives" 2>/dev/null || echo 0)"
+  echo "S|a11y_kept=$(grep -c . "$A11Y" 2>/dev/null || echo 0)"
+  echo "S|a11y_fixes=$(cat "$RUN/a11y.fixes" 2>/dev/null || echo 0)"
   while IFS="$TAB" read -r p mode uid added; do
     [ -z "$p" ] && continue
     ap=0; in_applied "$p" && ap=1
@@ -557,6 +636,7 @@ OP Debloater - No Sleep
   nosleep start-app pkg       start an app now (silent methods only)
   nosleep start | stop        background watcher
   nosleep release-all         revert everything (used on uninstall)
+  nosleep a11y list | keep C | unkeep C   keep accessibility services turned on
 EOF
 }
 
@@ -580,6 +660,8 @@ case "$cmd" in
   release-all)  cmd_release_all "$1" ;;
   log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
   health)       n="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
-                echo "ns_apps=${n:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h" ;;
+                a="$(grep -c . "$A11Y" 2>/dev/null)"
+                echo "ns_apps=${n:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}" ;;
+  a11y)         cmd_a11y "$@" ;;
   *)            usage ;;
 esac

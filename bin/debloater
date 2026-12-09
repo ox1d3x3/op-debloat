@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.3.1"
+VER="1.3.2"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -23,8 +23,14 @@ for d in "${SELFDIR%/bin}" "/data/adb/modules/$MODID" "$BASE"; do
   if [ -f "$d/data/profiles.conf" ]; then MODDIR="$d"; break; fi
 done
 DATA="$MODDIR/data"
-PROFILES_CONF="$DATA/profiles.conf"
-PROTECTED="$DATA/protected.txt"
+# Catalog updates downloaded by the WebUI live in $BASE/catalog-upd. They are used only
+# with the module version they were installed on; a module update brings newer data.
+CUPD="$BASE/catalog-upd"
+CUPD_ON=0
+[ -s "$CUPD/catalog-cn.tsv" ] && [ "$(cat "$CUPD/.version" 2>/dev/null)" = "$VER" ] && CUPD_ON=1
+dfile() { if [ "$CUPD_ON" = 1 ] && [ -s "$CUPD/$1" ]; then echo "$CUPD/$1"; else echo "$DATA/$1"; fi; }
+PROFILES_CONF="$(dfile profiles.conf)"
+PROTECTED="$(dfile protected.txt)"
 
 STATE="$BASE/state.tsv"     # pkg  method  op  epoch
 OPS="$BASE/ops.tsv"         # op   action  ok  label
@@ -116,7 +122,7 @@ ROM_CFG="$(conf_get rom auto)"
 ROM_AUTO="$(cat "$BASE/run/rom.auto" 2>/dev/null)"
 case "$ROM_AUTO" in cn|glo) ;; *) ROM_AUTO="$(detect_rom)"; mkdir -p "$BASE/run" 2>/dev/null; echo "$ROM_AUTO" >"$BASE/run/rom.auto" 2>/dev/null ;; esac
 case "$ROM_CFG" in cn|glo) ROM="$ROM_CFG" ;; *) ROM="$ROM_AUTO" ;; esac
-CATALOG="$DATA/catalog-$ROM.tsv"
+CATALOG="$(dfile "catalog-$ROM.tsv")"
 [ -f "$CATALOG" ] || CATALOG="$DATA/catalog.tsv"   # pre-1.1 data copy
 
 # ---------------------------------------------------------------- user dir
@@ -542,6 +548,9 @@ cmd_info() {
   echo "reboot_pending=$(reboot_pending)"
   cmd_autodex status
   echo "auto_backup=$(conf_get auto_backup 1)"
+  echo "catalog_src=$([ "$CUPD_ON" = 1 ] && echo updated || echo module)"
+  echo "catalog_time=$(cat "$CUPD/.time" 2>/dev/null)"
+  echo "catalog_n=$(cat_pkgs "$CATALOG" | grep -c .)"
   hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
@@ -678,6 +687,48 @@ cmd_scan_imports() {
     done
   done
 }
+
+# ---------------------------------------------------------------- catalog updates
+# The WebUI downloads the latest data files from GitHub into a folder and calls
+# "catalog-install DIR". Every file is checked before anything is replaced.
+CAT_FILES="catalog-cn.tsv catalog-glo.tsv profiles.conf protected.txt"
+cat_pkgs() { grep -v '^#' "$1" 2>/dev/null | grep . | cut -d'|' -f1 | sort -u; }
+cmd_catalog_install() {
+  src="$1"
+  [ -d "$src" ] || die "No such folder: $src"
+  for f in $CAT_FILES; do [ -s "$src/$f" ] || die "Missing $f"; done
+  for f in catalog-cn.tsv catalog-glo.tsv; do
+    bad="$(grep -v '^#' "$src/$f" | grep . | awk -F'|' 'NF!=6' | head -n 1)"
+    [ -z "$bad" ] || die "$f: bad line: $bad"
+    for p in $(cat_pkgs "$src/$f"); do valid_pkg "$p" || die "$f: bad package $p"; done
+    [ "$(cat_pkgs "$src/$f" | grep -c .)" -ge 20 ] || die "$f looks incomplete"
+  done
+  bad="$(grep -v '^#' "$src/profiles.conf" | grep . | awk -F'|' 'NF!=4' | head -n 1)"
+  [ -z "$bad" ] || die "profiles.conf: bad line: $bad"
+  grep -qx 'com.android.systemui' "$src/protected.txt" || die "protected.txt looks incomplete"
+  # nothing new compared with the files bundled in this module: drop any older update
+  same=1
+  for f in $CAT_FILES; do cmp -s "$src/$f" "$DATA/$f" || same=0; done
+  if [ "$same" = 1 ]; then
+    rm -rf "$CUPD"; log "catalog: bundled catalog is up to date"
+    echo "OK current"; return 0
+  fi
+  new_cn=$(cat_pkgs "$src/catalog-cn.tsv" | grep -cvxF "$(cat_pkgs "$(dfile catalog-cn.tsv)")")
+  new_glo=$(cat_pkgs "$src/catalog-glo.tsv" | grep -cvxF "$(cat_pkgs "$(dfile catalog-glo.tsv)")")
+  changed=0
+  for f in $CAT_FILES; do cmp -s "$src/$f" "$(dfile "$f")" || changed=1; done
+  mkdir -p "$CUPD"
+  for f in $CAT_FILES; do cp -f "$src/$f" "$CUPD/$f.tmp" && mv -f "$CUPD/$f.tmp" "$CUPD/$f"; done
+  echo "$VER" >"$CUPD/.version"
+  date +%s >"$CUPD/.time"
+  if [ "$changed" = 1 ]; then
+    log "catalog: updated from GitHub (+$new_cn CN, +$new_glo GLO apps)"
+    echo "OK updated new_cn=$new_cn new_glo=$new_glo"
+  else
+    echo "OK same"
+  fi
+}
+cmd_catalog_reset() { rm -rf "$CUPD"; log "catalog: back to the bundled catalog"; echo "OK reset"; }
 
 # ---------------------------------------------------------------- full setup backup
 # One JSON file with everything needed to rebuild a setup on this or another phone:
@@ -1099,8 +1150,8 @@ reboot_pending() {
 
 status_line() {
   eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
-  if [ "${ns_apps:-0}" = 0 ]; then w="⛔ (no apps)"
-  elif [ "$ns_on" != 1 ]; then w="⛔ (turned off)"
+  if [ "${ns_apps:-0}" = 0 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (no apps)"
+  elif [ "$ns_on" != 1 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (turned off)"
   elif [ "$ns_healthy" = 1 ]; then w="✅"
   else w="⛔ (not running)"; fi
   if optimised_now; then o="✅"
@@ -1604,6 +1655,8 @@ case "$c" in
   push)            cmd_push "$1" ;;
   ai)              cmd_ai "$1" "$2" ;;
   setup-export)    cmd_setup_export ;;
+  catalog-install) cmd_catalog_install "$1" ;;
+  catalog-reset)   cmd_catalog_reset ;;
   autodex)         cmd_autodex "$1" ;;
   setup-show)      cmd_setup_show "$1" ;;
   setup-import)    cmd_setup_import "$@" ;;

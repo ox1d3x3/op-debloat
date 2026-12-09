@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1310" />
+  <link rel="stylesheet" href="style.css?v=1320" />
 </head>
 <body>
   <div class="app" id="app">
@@ -131,6 +131,10 @@
             <button data-v="cn">COS CN</button>
             <button data-v="glo">COS GLO</button>
           </div>
+          <div class="catupd">
+            <span class="muted" id="catSub">–</span>
+            <span class="btnrow"><button class="btn sm" id="btnCatReset" hidden>Use bundled</button><button class="btn sm primary" id="btnCatCheck">Check for updates</button></span>
+          </div>
         </div>
         <div class="card hint" id="profSelHint" hidden>
           <span id="profSelText"></span>
@@ -181,6 +185,17 @@
               <option value="0">Off</option><option value="10">10%</option><option value="15">15%</option>
               <option value="20">20%</option><option value="25">25%</option><option value="30">30%</option>
             </select></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Keep accessibility services on</div>
+          <p class="muted">ColorOS turns accessibility services off when it closes their app (automation, gesture and keyboard helpers). Switch one on here and the watcher turns it back on within a minute.</p>
+          <div id="a11yList" class="reqlist"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Watcher battery use</div>
+          <div id="nsCost" class="muted">–</div>
         </div>
 
         <details class="card how">
@@ -356,6 +371,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1310"></script>
+  <script type="module" src="app.js?v=1320"></script>
 </body>
 </html>

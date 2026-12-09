@@ -60,6 +60,7 @@ cp -f "$MODPATH/bin/nosleep" "$BASE/bin/nosleep"
 cp -f "$MODPATH/bin/gmsfix" "$BASE/bin/gmsfix"
 rm -f "$BASE/data/catalog.tsv"   # replaced by catalog-cn.tsv / catalog-glo.tsv in v1.1
 cp -f "$MODPATH"/data/* "$BASE/data/"
+rm -rf "$BASE/catalog-upd"   # catalog updates belong to the previous module version
 chmod 0755 "$BASE/bin/debloater" "$BASE/bin/nosleep" "$BASE/bin/gmsfix"
 # a fresh install should not trip the boot-loop guard
 echo 0 > "$BASE/bootcount"
