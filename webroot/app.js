@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -745,18 +745,169 @@ async function scanImports() {
   const box = $("#importFiles");
   box.innerHTML = `<div class="muted">Scanning…</div>`;
   const r = await eng(["scan-imports"]);
-  const rows = r.stdout.split("\n").filter((l) => l.startsWith("F|")).map((l) => { const [, path, size, mtime, count] = l.split("|"); return { path, size: +size, mtime: +mtime, count: +count }; });
+  const rows = r.stdout.split("\n").filter((l) => l.startsWith("F|") || l.startsWith("B|")).map((l) => { const [t, path, size, mtime, count] = l.split("|"); return { setup: t === "B", path, size: +size, mtime: +mtime, count: +count }; });
   rows.sort((a, b) => b.mtime - a.mtime);
   box.innerHTML = rows.length
-    ? rows.map((f, i) => `<button class="file-row" data-i="${i}"><span><div class="fn">${esc(f.path.split("/").pop())}</div><div class="fm">${esc(f.path.replace(/\/[^/]*$/, ""))} · ${new Date(f.mtime * 1000).toLocaleString()}</div></span><span class="badge">${f.count} pkgs</span></button>`).join("")
+    ? rows.map((f, i) => `<button class="file-row" data-i="${i}"><span><div class="fn">${esc(f.path.split("/").pop())}</div><div class="fm">${esc(f.path.replace(/\/[^/]*$/, ""))} · ${new Date(f.mtime * 1000).toLocaleString()}</div></span><span class="badge">${f.setup ? "Full setup" : f.count + " pkgs"}</span></button>`).join("")
     : `<div class="muted">No list files found. Put .json / .list / .txt files in the import folder or Download.</div>`;
   box.onclick = async (e) => {
     const b = e.target.closest(".file-row");
     if (!b) return;
     const f = rows[+b.dataset.i];
+    if (f.setup) return showSetupPreview(f.path);
     const p = await eng(["parse", f.path]);
     showImportPreview(p.stdout.split("\n").map((x) => x.trim()).filter((x) => PKG_RE.test(x)), f.path.split("/").pop());
   };
+}
+
+
+// ------------------------------------------------------------------ full setup backup
+const SETUP_LABELS = {
+  mode: "Removal method", rom: "Catalog", reapply_boot: "Re-apply on boot", bootguard: "Boot-loop guard",
+  restore_on_uninstall: "Restore when module is removed", gms_unlock: "Remove CN GMS restrictions",
+  ai_power: "Hold power for Gemini", ai_cts: "Circle to Search on the gesture bar", net_global: "Global connection check and time",
+  ns_on: "No Sleep", ns_start: "Day starts", ns_end: "Bedtime", ns_charge: "Stay awake while charging",
+  ns_lowbat: "Low battery pause", ns_launch: "Open apps that can't start silently",
+};
+const SETUP_TMP = "/data/adb/op-debloat/run/setup-pick.json";
+
+// write any setup JSON in the fixed one-item-per-line layout the engine reads
+function setupLayout(j) {
+  const s = (v) => JSON.stringify(String(v ?? ""));
+  const L = ["{", `  "format": "op-debloat-setup",`, `  "schema": 1,`,
+    `  "app_version": ${s(j.app_version)},`, `  "created": ${s(j.created)},`, `  "device": ${s(j.device)},`,
+    `  "rom": ${s(j.rom)},`, `  "android": ${s(j.android)},`, `  "settings": {`];
+  const st = Object.entries(j.settings || {}).filter(([k]) => /^[a-z_]+$/.test(k));
+  st.forEach(([k, v], i) => L.push(`    "${k}": ${s(v)}${i < st.length - 1 ? "," : ""}`));
+  L.push("  },", `  "dns": {`, `    "mode": ${s(j.dns?.mode)},`, `    "host": ${s(j.dns?.host)}`, "  },", `  "removed": [`);
+  const rm = (j.removed || []).filter((p) => PKG_RE.test(p));
+  rm.forEach((p, i) => L.push(`    "${p}"${i < rm.length - 1 ? "," : ""}`));
+  L.push("  ],", `  "nosleep": [`);
+  const ns = (j.nosleep || []).filter((x) => PKG_RE.test(x?.pkg || ""));
+  ns.forEach((x, i) => L.push(`    {"pkg": "${x.pkg}", "mode": "${x.mode === "agg" ? "agg" : "opt"}"}${i < ns.length - 1 ? "," : ""}`));
+  L.push("  ],", `  "profiles": [`);
+  const pf = (j.profiles || []).filter((x) => x && x.id);
+  pf.forEach((x, i) => {
+    const pk = (x.packages || []).filter((p) => PKG_RE.test(p)).map((p) => `"${p}"`).join(", ");
+    L.push(`    {"id": ${s(x.id)}, "name": ${s(x.name || x.id)}, "packages": [${pk}]}${i < pf.length - 1 ? "," : ""}`);
+  });
+  L.push("  ]", "}");
+  return L.join("\n") + "\n";
+}
+
+async function putFile(path, text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  const b64 = btoa(bin);
+  await exec(`: > ${q(path)}`);
+  for (let i = 0; i < b64.length; i += 12000) {
+    const r = await exec(`printf '%s' ${q(b64.slice(i, i + 12000))} | base64 -d >> ${q(path)}`);
+    if (r.code !== 0) return false;
+  }
+  return true;
+}
+
+async function showSetupPreview(path) {
+  const r = await eng(["setup-show", path]);
+  if (r.code !== 0 || !r.stdout.includes("n_settings=")) return toast((r.stdout + r.stderr).replace(/^E\t/, "").trim() || "Not a setup file");
+  const kv = {}, set = [], ns = [], pf = [], rm = [];
+  let dns = {};
+  for (const l of r.stdout.split("\n")) {
+    const p = l.split("|");
+    if (p[0] === "S") set.push([p[1], p[2]]);
+    else if (p[0] === "D") dns[p[1]] = p[2];
+    else if (p[0] === "N") ns.push([p[1], p[2]]);
+    else if (p[0] === "P") pf.push(p[2] || p[1]);
+    else if (p[0] === "X") rm.push(p[1]);
+    else { const k = l.indexOf("="); if (k > 0) kv[l.slice(0, k)] = l.slice(k + 1).trim(); }
+  }
+  const here = rm.filter((p) => S.apps.get(p)?.status === "active" && !S.apps.get(p).prot).length;
+  const nsHere = ns.filter(([p]) => S.apps.has(p)).length;
+  const dnsTxt = dns.mode === "hostname" && dns.host && dns.host !== "null" ? dns.host : "Automatic";
+  const val = (k, v) => (k === "mode" ? (v === "disable" ? "disable only" : "uninstall") : k === "rom" ? v : /^(ns_start|ns_end)$/.test(k) ? v.replace(/^(\d\d)(\d\d)$/, "$1:$2") : k === "ns_lowbat" ? v + "%" : v === "1" ? "on" : v === "0" ? "off" : v);
+  const sec = (id, title, sub, n) => `<label class="setup-sec"><input type="checkbox" data-sec="${id}" ${n ? "checked" : "disabled"} />
+      <span><b>${title}</b><small>${sub}</small></span></label>`;
+  const other = kv.device && kv.device !== kv.this_device;
+  const otherRom = kv.rom && kv.rom !== kv.this_rom;
+  const body = document.createElement("div");
+  body.innerHTML = `<p class="muted">Made on <b>${esc(kv.device || "?")}</b> (${kv.rom === "cn" ? "COS CN" : "COS GLO"}) · ${esc((kv.created || "").replace("T", " ").slice(0, 16))} · v${esc(kv.app_version || "?")}</p>
+    ${other || otherRom ? `<div class="warn caution">${other ? "This file is from another phone. " : ""}${otherRom ? "It was made on a different ROM catalog. " : ""}Apps that aren't on this phone are skipped.</div>` : ""}
+    ${sec("settings", `Settings (${set.length})`, set.map(([k, v]) => `${esc(SETUP_LABELS[k] || k)}: ${esc(val(k, v))}`).join(" · ") || "none", set.length)}
+    ${sec("dns", "Private DNS", esc(dnsTxt), Object.keys(dns).length)}
+    ${sec("profiles", `Profiles (${pf.length})`, pf.map(esc).join(", ") || "none", pf.length)}
+    ${sec("nosleep", `No Sleep apps (${ns.length})`, `${nsHere} on this phone`, ns.length)}
+    ${sec("removed", `Removed apps (${rm.length})`, `${here} still to remove on this phone · method: ${S.info.mode === "disable" ? "disable only" : "uninstall → disable"}`, rm.length)}`;
+  modal({
+    title: "Import setup",
+    body,
+    buttons: [
+      { label: "Cancel" },
+      { label: "Import", cls: "primary", onClick: async () => {
+        const only = [...body.querySelectorAll("input[data-sec]:checked")].map((c) => c.dataset.sec);
+        if (!only.length) return toast("Nothing selected");
+        await runJob("Import setup", ["setup-import", path, "--only", only.join(",")]);
+        await refreshPending();
+        if (pendingList().length) askReboot("Reboot required", "Some imported settings take effect after a reboot.");
+      } },
+    ],
+  });
+}
+
+
+// ------------------------------------------------------------------ Google apps the AI features need
+const AI_REQ = [
+  { k: "gms", pkg: "com.google.android.gms", name: "Google Play services", why: "Required" },
+  { k: "gsa", pkg: "com.google.android.googlequicksearchbox", name: "Google app", why: "Required: runs Gemini and Circle to Search" },
+  { k: "gemini", pkg: "com.google.android.apps.bard", name: "Gemini", why: "For Gemini. Without it, Google Assistant opens" },
+  { k: "store", pkg: "com.android.vending", name: "Play Store", why: "To install the apps above" },
+];
+const REQ_TXT = { ok: "✅ Installed", missing: "Not installed", uninstalled: "Removed", disabled: "Disabled", suspended: "Paused" };
+const reqOk = (k) => S.info["req_" + k] === "ok";
+function reqRow(r) {
+  const st = S.info["req_" + r.k] || "?";
+  const mine = S.info[`req_${r.k}_mine`] === "1";
+  const btn = st === "ok" ? "" : st === "missing"
+    ? `<button class="btn sm primary" data-req-store="${r.pkg}">Install</button>`
+    : `<button class="btn sm primary" data-req-fix="${r.pkg}">${st === "disabled" ? "Enable" : "Restore"}</button>`;
+  return `<div class="reqrow"><span><b>${r.name}</b><small>${r.why}${mine && st !== "ok" ? " · removed by OP Debloater" : ""}</small></span>
+    <span class="st ${st === "ok" ? "ok" : "bad"}">${REQ_TXT[st] || st}</span>${btn}</div>`;
+}
+function renderReq() {
+  const show = AI_REQ.filter((r) => r.k !== "store" || !reqOk("store"));
+  $("#aiReq").innerHTML = show.map(reqRow).join("");
+}
+async function refreshReq() {
+  const r = await eng(["ai", "req"]);
+  for (const l of r.stdout.split("\n")) { const k = l.indexOf("="); if (k > 0) S.info[l.slice(0, k)] = l.slice(k + 1).trim(); }
+  S.info.ai_gsa = reqOk("gsa") ? "1" : "0";
+  renderTools();
+}
+async function reqAction(el) {
+  const fix = el.dataset.reqFix, store = el.dataset.reqStore;
+  if (!fix && !store) return false;
+  el.disabled = true;
+  const r = await eng(["ai", fix ? "fix" : "store", fix || store]);
+  if (store) {
+    toast(r.stdout.includes("OK") ? "Install it from the store, then come back here" : "Couldn't open the store");
+    // re-check when the user returns from the store
+    const back = () => { if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", back); refreshReq(); } };
+    document.addEventListener("visibilitychange", back);
+  } else toast(r.stdout.includes("OK") ? "Restored" : "Couldn't restore it");
+  await refreshReq();
+  return true;
+}
+// shown when a feature is turned on but apps it needs aren't ready
+function needAppsDialog(feature, keys) {
+  const body = document.createElement("div");
+  body.innerHTML = `<p>${feature} needs these Google apps. Install or restore them, then turn it on again.</p>
+    <div class="reqlist">${AI_REQ.filter((r) => keys.includes(r.k)).map(reqRow).join("")}</div>`;
+  body.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    await reqAction(b);
+    body.querySelector(".reqlist").innerHTML = AI_REQ.filter((r) => keys.includes(r.k)).map(reqRow).join("");
+  };
+  modal({ title: "Install the required apps first", body });
 }
 
 // ------------------------------------------------------------------ tools
@@ -789,23 +940,26 @@ function renderTools() {
     ? "This Global phone runs the China ROM. The tools below bring back the Google behaviour of the Global ROM."
     : "China ROM detected. Turn these on if you use Google apps outside China.";
   // AI and gestures
-  const aiP = i.ai_power === "1", gsa = i.ai_gsa === "1", breeno = Number(i.ai_breeno) || 0;
+  renderReq();
+  const aiP = i.ai_power === "1", gsa = reqOk("gsa") && reqOk("gms"), breeno = Number(i.ai_breeno) || 0;
   $("#aiPower").checked = aiP;
-  $("#aiPower").disabled = !gsa && !aiP;
   $("#aiPowerState").classList.toggle("req", isPending("ai_power"));
   $("#gmsState").classList.toggle("req", isPending("gms_unlock"));
   $("#aiPowerState").textContent =
-    !gsa ? "Install the Google app (Gemini) first."
+    !gsa ? (aiP ? "⛔ A required Google app is missing. Install or restore it above." : "Needs Google Play services and the Google app (see above).")
     : isPending("ai_power") ? (aiP ? "Turned on. Reboot required." : "Turned off. Reboot required to bring Breeno back.")
     : aiP && Number(i.ai_fail) > 0 ? "⛔ This ROM's feature file couldn't be patched. Send the log."
-    : aiP && i.ai_assistant === "1" ? "✅ Holding power opens Gemini."
+    : aiP && i.ai_assistant === "1" ? (reqOk("gemini") ? "✅ Holding power opens Gemini." : "✅ Holding power opens Google Assistant. Install Gemini (above) to get Gemini.")
     : aiP ? "⛔ Gemini isn't the default assistant. Turn this off and on again."
     : breeno ? "Off. Holding power opens Breeno."
     : "Off. Holding power opens the default assistant or the power menu.";
   const ctsN = i.ai_cts_native === "1";
-  $("#aiCts").checked = ctsN && i.ai_navi !== "0";
+  const ctsApps = reqOk("gsa") && reqOk("gms");
+  $("#aiCts").checked = ctsN && ctsApps && i.ai_navi !== "0";
   $("#aiCts").disabled = !ctsN;
-  $("#aiCtsState").textContent = ctsN
+  $("#aiCtsState").textContent = ctsN && !ctsApps
+    ? "Needs Google Play services and the Google app (see above)."
+    : ctsN
     ? (i.ai_navi === "0" ? "Off." : "✅ On. Long-press the gesture bar.")
     : i.ai_area === "domestic"
       ? "Not available on the China system build: ColorOS uses this gesture for its own screen recognition."
@@ -908,6 +1062,30 @@ function wire() {
     if (!S.selected.size) return toast("Select apps in the Apps tab first");
     showExportResult(await eng(["export", "--label", "selection", ...S.selected]));
   };
+  $("#btnSetupExport").onclick = async () => {
+    const r = await eng(["setup-export"]);
+    const files = r.stdout.split("\n").filter((l) => l.startsWith("FILE ")).map((l) => l.slice(5));
+    const box = $("#setupResult");
+    box.hidden = false;
+    if (!files.length) { box.textContent = (r.stdout + r.stderr).replace(/^E\t/, "").trim() || "Export failed"; return; }
+    const c = Object.fromEntries(((r.stdout.match(/COUNT (.*)/) || [])[1] || "").split(" ").map((x) => x.split("=")));
+    box.innerHTML = `Saved ${c.settings || 0} settings, ${c.removed || 0} removed apps, ${c.nosleep || 0} No Sleep apps and ${c.profiles || 0} profiles:<br/>${files.map((f) => `<code>${esc(f)}</code>`).join("<br/>")}`;
+    toast("Setup exported");
+  };
+  $("#setupPick").onchange = (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    e.target.value = "";
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let j;
+      try { j = JSON.parse(String(rd.result || "")); } catch { return toast("Not a valid JSON file"); }
+      if (j?.format !== "op-debloat-setup") return toast("Not an OP Debloater setup file. For app lists use Import below.");
+      if (!(await putFile(SETUP_TMP, setupLayout(j)))) return toast("Could not read the file");
+      showSetupPreview(SETUP_TMP);
+    };
+    rd.onerror = () => toast("Could not read file");
+    rd.readAsText(f);
+  };
   $("#btnScan").onclick = scanImports;
   $("#filePick").onchange = (e) => {
     const f = e.target.files?.[0]; if (!f) return;
@@ -975,23 +1153,27 @@ function wire() {
     toast(on ? "Using global connection check and time servers" : "Original servers restored");
     renderTools();
   };
+  $("#aiReq").onclick = (e) => { const b = e.target.closest("button"); if (b) reqAction(b); };
   $("#aiPower").onchange = async (e) => {
     const on = e.target.checked;
     e.target.disabled = true;
     const r = await eng(["ai", "power", on ? "on" : "off"]);
     e.target.disabled = false;
+    if (r.stdout.includes("E NEED")) { e.target.checked = false; await refreshReq(); return needAppsDialog("Hold power for Gemini", ["gms", "gsa", "gemini"]); }
     if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast((r.stdout || "").replace(/^E\s*/, "").trim() || "Could not change setting"); }
     S.info.ai_power = on ? "1" : "0";
     if (on) S.info.ai_assistant = "1";
     await refreshPending();
     renderTools();
     askReboot(on ? "Hold power for Gemini" : "Hold power for Gemini off",
-      on ? "Gemini is now the default assistant. The power key switches from Breeno to Gemini after a reboot."
+      on ? (reqOk("gemini") ? "Gemini is now the default assistant. The power key switches from Breeno to Gemini after a reboot."
+            : "The Google app is now the default assistant. The power key switches from Breeno to it after a reboot. Install Gemini to get Gemini instead of Google Assistant.")
          : "Your original assistant is back. The power key returns to Breeno after a reboot.");
   };
   $("#aiCts").onchange = async (e) => {
     const on = e.target.checked;
     const r = await eng(["ai", "cts", on ? "on" : "off"]);
+    if (r.stdout.includes("E NEED")) { e.target.checked = false; await refreshReq(); return needAppsDialog("Circle to Search", ["gms", "gsa"]); }
     if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not change setting"); }
     S.info.ai_cts = on ? "1" : "0";
     S.info.ai_navi = on ? "1" : "0";

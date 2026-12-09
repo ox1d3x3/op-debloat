@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.2.1"
+VER="1.3.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -162,7 +162,10 @@ dyn_protect() {
   home="$(pmc resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1 | cut -d/ -f1)"
   ime="$(settings get secure default_input_method </dev/null 2>/dev/null | cat | cut -d/ -f1)"
   DYN_PROTECT=""
-  for p in $home $ime; do valid_pkg "$p" && DYN_PROTECT="$DYN_PROTECT $p"; done
+  # apps that turned-on features depend on
+  ai=""
+  grep -qE '^ai_(power|cts)=1' "$CONF" 2>/dev/null && ai="com.google.android.googlequicksearchbox com.google.android.apps.bard"
+  for p in $home $ime $ai; do valid_pkg "$p" && DYN_PROTECT="$DYN_PROTECT $p"; done
 }
 
 is_protected() {
@@ -662,11 +665,218 @@ cmd_scan_imports() {
       [ -f "$f" ] || continue
       sz=$(stat -c %s "$f" 2>/dev/null)
       [ "${sz:-0}" -gt 1048576 ] && continue
+      if is_setup_file "$f"; then
+        printf 'B|%s|%s|%s|0\n' "$f" "$sz" "$(stat -c %Y "$f" 2>/dev/null)"; continue
+      fi
       c=$(parse_file "$f" | grep -c .)
       [ "$c" -gt 0 ] || continue
       printf 'F|%s|%s|%s|%s\n' "$f" "$sz" "$(stat -c %Y "$f" 2>/dev/null)" "$c"
     done
   done
+}
+
+# ---------------------------------------------------------------- full setup backup
+# One JSON file with everything needed to rebuild a setup on this or another phone:
+# settings, Private DNS, removed apps, No Sleep apps and modes, custom profiles.
+# The layout is fixed (one item per line) so the shell can read it back without jq;
+# the WebUI rewrites picked files in the same layout before importing.
+SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
+
+setup_write() {  # $1 = output file
+  n_rm=0; n_ns=0; n_pf=0
+  {
+    echo "{"
+    echo "  \"format\": \"op-debloat-setup\","
+    echo "  \"schema\": 1,"
+    echo "  \"app_version\": \"$VER\","
+    echo "  \"created\": \"$(date '+%Y-%m-%dT%H:%M:%S%z')\","
+    echo "  \"device\": \"$(json_str "$(gp ro.product.model)")\","
+    echo "  \"rom\": \"$ROM\","
+    echo "  \"android\": \"$(gp ro.build.version.release)\","
+    echo "  \"settings\": {"
+    for k in $SETUP_KEYS; do
+      v="$(sed -n "s/^$k=//p" "$CONF" 2>/dev/null | tail -n 1)"
+      [ -n "$v" ] && echo "    \"$k\": \"$(json_str "$v")\","
+    done | sed '$ s/,$//'
+    echo "  },"
+    echo "  \"dns\": {"
+    echo "    \"mode\": \"$(json_str "$(settings get global private_dns_mode </dev/null 2>/dev/null | cat)")\","
+    echo "    \"host\": \"$(json_str "$(settings get global private_dns_specifier </dev/null 2>/dev/null | cat)")\""
+    echo "  },"
+    echo "  \"removed\": ["
+    state_pkgs | sed 's/.*/    "&",/' | sed '$ s/,$//'
+    echo "  ],"
+    echo "  \"nosleep\": ["
+    [ -f "$BASE/nosleep.tsv" ] && while IFS="$TAB" read -r p m rest; do
+      valid_pkg "$p" && printf '    {"pkg": "%s", "mode": "%s"},\n' "$p" "$m"
+    done <"$BASE/nosleep.tsv" | sed '$ s/,$//'
+    echo "  ],"
+    echo "  \"profiles\": ["
+    for f in "$UDIR"/profiles/*.list; do
+      [ -f "$f" ] || continue
+      id="${f##*/}"; id="${id%.list}"
+      nm="$(sed -n 's/^# *NAME: *//p' "$f" | head -n 1)"
+      pk="$(parse_file "$f" | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
+      printf '    {"id": "%s", "name": "%s", "packages": [%s]},\n' "$id" "$(json_str "${nm:-$id}")" "$pk"
+    done | sed '$ s/,$//'
+    echo "  ]"
+    echo "}"
+  } >"$1"
+}
+
+cmd_setup_export() {
+  udir_init
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  fn="op-debloat-setup_$(safe_name "$(gp ro.product.model)")_$stamp.json"
+  f="$UDIR/exports/$fn"
+  setup_write "$f"
+  fix_media "$UDIR/exports"
+  echo "FILE $f"
+  if [ -d "$UROOT/Download" ] && cp -f "$f" "$UROOT/Download/$fn" 2>/dev/null; then
+    case "$UROOT" in /data/media/*) chown 1023:1023 "$UROOT/Download/$fn" 2>/dev/null ;; esac
+    echo "FILE $UROOT/Download/$fn"
+  fi
+  sec() { sed -n "/^  \"$1\": \[/,/^  \]/p" "$f" | grep -c '^    '; }
+  echo "COUNT removed=$(sec removed) nosleep=$(sec nosleep) profiles=$(sec profiles) settings=$(sed -n '/^  "settings": {/,/^  }/p' "$f" | grep -c '^    ')"
+}
+
+is_setup_file() { grep -q '"format": *"op-debloat-setup"' "$1" 2>/dev/null; }
+
+# Reads a setup file into $RUN/setup.{settings,dns,removed,nosleep,profiles}
+setup_read() {
+  f="$1"
+  [ -f "$f" ] || die "File not found: $f"
+  is_setup_file "$f" || die "Not an OP Debloater setup file: $f"
+  for x in settings dns removed nosleep profiles; do : >"$RUN/setup.$x"; done
+  sect=""
+  sed 's/\r$//' "$f" | while IFS= read -r l; do
+    case "$l" in
+      '  "settings": {'*) sect=settings; continue ;;
+      '  "dns": {'*)      sect=dns; continue ;;
+      '  "removed": ['*)  sect=removed; continue ;;
+      '  "nosleep": ['*)  sect=nosleep; continue ;;
+      '  "profiles": ['*) sect=profiles; continue ;;
+      '  }'*|'  ]'*)      sect=""; continue ;;
+    esac
+    [ -n "$sect" ] || continue
+    case "$sect" in
+      settings|dns)
+        k="$(printf '%s' "$l" | sed -n 's/^ *"\([a-z_]*\)": *"\(.*\)",\{0,1\} *$/\1/p')"
+        v="$(printf '%s' "$l" | sed -n 's/^ *"\([a-z_]*\)": *"\(.*\)",\{0,1\} *$/\2/p' | sed 's/\\"/"/g; s/\\\\/\\/g')"
+        [ -n "$k" ] && printf '%s\t%s\n' "$k" "$v" >>"$RUN/setup.$sect" ;;
+      removed)
+        p="$(printf '%s' "$l" | tr -d ' ",')"; valid_pkg "$p" && echo "$p" >>"$RUN/setup.removed" ;;
+      nosleep)
+        p="$(printf '%s' "$l" | sed -n 's/.*"pkg": *"\([^"]*\)".*/\1/p')"
+        m="$(printf '%s' "$l" | sed -n 's/.*"mode": *"\([^"]*\)".*/\1/p')"
+        case "$m" in opt|agg) ;; *) m=opt ;; esac
+        valid_pkg "$p" && printf '%s\t%s\n' "$p" "$m" >>"$RUN/setup.nosleep" ;;
+      profiles)
+        id="$(printf '%s' "$l" | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p')"
+        nm="$(printf '%s' "$l" | sed -n 's/.*"name": *"\(\([^"\\]\|\\.\)*\)".*/\1/p' | sed 's/\\"/"/g')"
+        pk="$(printf '%s' "$l" | sed -n 's/.*"packages": *\[\([^]]*\)\].*/\1/p' | tr -d ' "' | tr ',' ' ')"
+        [ -n "$id" ] && printf '%s\t%s\t%s\n' "$(safe_name "$id")" "${nm:-$id}" "$pk" >>"$RUN/setup.profiles" ;;
+    esac
+  done
+}
+
+# what a file holds, for the preview (and "setup-show" in the terminal)
+cmd_setup_show() {
+  setup_read "$1"
+  echo "device=$(sed -n 's/^  "device": *"\(.*\)",$/\1/p' "$1")"
+  echo "rom=$(sed -n 's/^  "rom": *"\(.*\)",$/\1/p' "$1")"
+  echo "created=$(sed -n 's/^  "created": *"\(.*\)",$/\1/p' "$1")"
+  echo "app_version=$(sed -n 's/^  "app_version": *"\(.*\)",$/\1/p' "$1")"
+  echo "this_device=$(gp ro.product.model)"
+  echo "this_rom=$ROM"
+  for x in settings dns removed nosleep profiles; do echo "n_$x=$(grep -c . "$RUN/setup.$x")"; done
+  sed 's/^/S|/; s/\t/|/' "$RUN/setup.settings"
+  sed 's/^/D|/; s/\t/|/' "$RUN/setup.dns"
+  sed 's/^/N|/; s/\t/|/' "$RUN/setup.nosleep"
+  cut -f1,2 "$RUN/setup.profiles" | sed 's/^/P|/; s/\t/|/'
+  sed 's/^/X|/' "$RUN/setup.removed"
+}
+
+# setup-import FILE [--only settings,dns,profiles,nosleep,removed]
+# Adds to the current setup: apps not in the file are never restored.
+cmd_setup_import() {
+  f="$1"; shift
+  only="settings,dns,profiles,nosleep,removed"
+  [ "$1" = "--only" ] && only="$2"
+  want() { case ",$only," in *",$1,"*) return 0 ;; esac; return 1; }
+  setup_read "$f"
+  lock
+  cache
+  udir_init
+  N_OK=0 N_SKIP=0 N_FAIL=0
+  t=0
+  want settings && t=$((t + $(grep -c . "$RUN/setup.settings")))
+  want dns && [ -s "$RUN/setup.dns" ] && t=$((t + 1))
+  want profiles && t=$((t + $(grep -c . "$RUN/setup.profiles")))
+  want nosleep && t=$((t + $(grep -c . "$RUN/setup.nosleep")))
+  want removed && t=$((t + $(grep -c . "$RUN/setup.removed")))
+  out_begin "$t" "Import setup"
+  log "== import setup ${f##*/} ($only)"
+
+  if want settings; then
+    while IFS="$TAB" read -r k v; do
+      case " $SETUP_KEYS " in *" $k "*) ;; *) res skip "setting $k" - "unknown"; continue ;; esac
+      case "$v" in *[!A-Za-z0-9._-]*|"") res skip "setting $k" - "invalid value"; continue ;; esac
+      cur="$(conf_get "$k" "")"
+      if [ "$cur" = "$v" ]; then res skip "setting $k" - "already $v"; continue; fi
+      case "$k" in
+        gms_unlock) sh "$SELF" gms "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
+        ai_power)   if [ "$v" = 1 ] && ! gsa_installed; then res fail "setting $k" - "Google app not installed"; continue; fi
+                    sh "$SELF" ai power "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
+        ai_cts)     sh "$SELF" ai cts "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
+        net_global) sh "$SELF" net "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
+        ns_*)       sh "$SELFDIR/nosleep" set "$k" "$v" >/dev/null 2>&1 ;;
+        *)          conf_set "$k" "$v" ;;
+      esac
+      res ok "setting $k" - "$v"
+    done <"$RUN/setup.settings"
+  fi
+
+  if want dns && [ -s "$RUN/setup.dns" ]; then
+    dm="$(sed -n 's/^mode\t//p' "$RUN/setup.dns")"; dh="$(sed -n 's/^host\t//p' "$RUN/setup.dns")"
+    if [ "$dm" = hostname ] && [ -n "$dh" ] && [ "$dh" != null ]; then
+      cmd_dns "$dh" >/dev/null 2>&1 && res ok "Private DNS" - "$dh" || res fail "Private DNS" - "$dh"
+    else
+      cmd_dns auto >/dev/null 2>&1; res ok "Private DNS" - "automatic"
+    fi
+  fi
+
+  if want profiles; then
+    while IFS="$TAB" read -r id nm pk; do
+      [ -n "$id" ] || continue
+      pf="$UDIR/profiles/$id.list"
+      {
+        echo "# NAME: $nm"
+        echo "# Imported by OP Debloater $VER on $(date '+%Y-%m-%d %H:%M')"
+        for p in $pk; do valid_pkg "$p" && echo "$p"; done
+      } >"$pf"
+      res ok "profile $nm" - "$(echo $pk | wc -w | tr -d ' ') apps"
+    done <"$RUN/setup.profiles"
+    fix_media "$UDIR/profiles"
+  fi
+
+  if want nosleep; then
+    while IFS="$TAB" read -r p m; do
+      if ! inset "$p" inst; then res skip "$p" nosleep "not installed"; continue; fi
+      if sh "$SELFDIR/nosleep" add "$m" "$p" 2>/dev/null | grep -q "ok"; then res ok "$p" nosleep "$m"
+      else res fail "$p" nosleep "could not add"; fi
+    done <"$RUN/setup.nosleep"
+  fi
+
+  if want removed && [ -s "$RUN/setup.removed" ]; then
+    dyn_protect
+    OPID="$(date +%s)"
+    while IFS= read -r p; do remove_one "$p" "$MODE"; done <"$RUN/setup.removed"
+    ops_log remove "Import setup"
+  fi
+  out_end
+  log "import setup done: $N_OK ok, $N_SKIP skipped, $N_FAIL failed"
+  desc_update
 }
 
 # ---------------------------------------------------------------- undo / reapply
@@ -839,7 +1049,8 @@ status_line() {
   if pending_one ai_power; then
     a=" | Gemini key: ⛔ reboot required"
   elif [ "$(conf_get ai_power 0)" = 1 ]; then
-    if [ "$(applied ai_fail)" != 0 ] && [ -n "$(applied ai_fail)" ]; then a=" | Gemini key: ⛔ ROM file not supported"
+    if ! gsa_installed; then a=" | Gemini key: ⛔ Google app missing"
+    elif [ "$(applied ai_fail)" != 0 ] && [ -n "$(applied ai_fail)" ]; then a=" | Gemini key: ⛔ ROM file not supported"
     elif [ "$(role_holder)" = "$GSA" ]; then a=" | Gemini key: ✅"
     else a=" | Gemini key: ⛔ not default assistant"; fi
   fi
@@ -1007,16 +1218,79 @@ cts_native() {
   cmd package has-feature com.google.android.feature.CONTEXTUAL_SEARCH </dev/null 2>/dev/null | cat | grep -q true
 }
 
+# Google apps each AI feature needs. State per app:
+#   ok | missing (not on the phone) | uninstalled (removed for this user, restorable)
+#   | disabled | suspended. "mine" = removed by OP Debloater.
+AI_REQ="gms:com.google.android.gms gsa:$GSA gemini:com.google.android.apps.bard store:com.android.vending"
+req_state() {
+  p="$1"
+  if [ -s "$RUN/all" ]; then
+    inset "$p" all || { echo missing; return; }
+    inset "$p" inst || { echo uninstalled; return; }
+    inset "$p" dis && { echo disabled; return; }
+  else
+    [ -n "$(pmc list packages -u "$p" | grep -x "package:$p")" ] || { echo missing; return; }
+    [ -n "$(pmc list packages "$p" | grep -x "package:$p")" ] || { echo uninstalled; return; }
+    [ -n "$(pmc list packages -d "$p" | grep -x "package:$p")" ] && { echo disabled; return; }
+  fi
+  [ "$(state_method "$p")" = suspended ] && { echo suspended; return; }
+  echo ok
+}
+req_print() {
+  for e in $AI_REQ; do
+    k="${e%%:*}"; p="${e#*:}"
+    echo "req_$k=$(req_state "$p")"
+    [ -n "$(state_method "$p")" ] && echo "req_${k}_mine=1" || echo "req_${k}_mine=0"
+  done
+}
+# Bring a required app back (restore / enable / unsuspend), or open its Play Store page.
+req_fix() {
+  p="$1"
+  case " $AI_REQ " in *":$p "*) ;; *) die "Not a required app: $p" ;; esac
+  cache
+  case "$(req_state "$p")" in
+    ok) echo "OK already" ;;
+    missing) req_store "$p" ;;
+    *)
+      pmc install-existing --user 0 "$p" >/dev/null
+      pmc enable --user 0 "$p" >/dev/null
+      pmc unsuspend --user 0 "$p" >/dev/null
+      cache
+      if [ "$(req_state "$p")" = ok ]; then
+        [ -f "$STATE" ] && grep -v "^$(re_esc "$p")$TAB" "$STATE" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"
+        log "ai: restored required app $p"; echo "OK restored"
+      else echo "E could not restore $p"; fi ;;
+  esac
+}
+req_store() {
+  p="$1"
+  if inset com.android.vending inst 2>/dev/null || [ -n "$(pmc path com.android.vending)" ]; then
+    am start -a android.intent.action.VIEW -d "market://details?id=$p" -p com.android.vending -f 0x10000000 </dev/null >/dev/null 2>&1 && { echo "OK store"; return; }
+  fi
+  am start -a android.intent.action.VIEW -d "https://play.google.com/store/apps/details?id=$p" -f 0x10000000 </dev/null >/dev/null 2>&1 && echo "OK web" || echo "E could not open the store"
+}
+
 cmd_ai() {
   case "$1 $2" in
     "power on")
-      gsa_installed || { echo "E The Google app is not installed"; return 1; }
+      cache
+      for k in gms gsa; do
+        case "$(req_state "$( [ $k = gms ] && echo com.google.android.gms || echo "$GSA")")" in
+          ok) ;; *) echo "E NEED $k"; return 1 ;;
+        esac
+      done
       conf_set ai_power 1; ai_power_apply; rm -f "$RUN/gms.status"
       log "ai: hold power for Gemini on (reboot to apply)"; desc_update; echo "OK on, reboot required" ;;
     "power off")
       conf_set ai_power 0; ai_restore power; rm -f "$RUN/gms.status"
       log "ai: hold power for Gemini off (reboot to apply)"; desc_update; echo "OK off, reboot required" ;;
     "cts on")
+      cache
+      for k in gms gsa; do
+        case "$(req_state "$( [ $k = gms ] && echo com.google.android.gms || echo "$GSA")")" in
+          ok) ;; *) echo "E NEED $k"; return 1 ;;
+        esac
+      done
       conf_set ai_cts 1; ai_cts_apply; log "ai: Circle to Search on the gesture bar on"; echo "OK on" ;;
     "cts off")  # an explicit off (the system default is on); originals still come back on uninstall
       conf_set ai_cts 0; ai_record cts $AI_CTS_KEYS
@@ -1026,6 +1300,9 @@ cmd_ai() {
       [ "$(conf_get ai_power 0)" = 1 ] && ai_power_apply
       [ "$(conf_get ai_cts 0)" = 1 ] && ai_cts_apply
       return 0 ;;
+    "req "*)   cache; req_print ;;
+    "fix "*)   req_fix "$2" ;;
+    "store "*) req_store "$2" ;;
     *)
       eval "$(gms_status)"
       echo "ai_power=$(conf_get ai_power 0)"
@@ -1036,7 +1313,8 @@ cmd_ai() {
       echo "ai_fail=$(applied ai_fail)"
       echo "ai_navi=$(ssget circle_to_search_enable_navi)"
       cts_native && echo "ai_cts_native=1" || echo "ai_cts_native=0"
-      echo "ai_area=$(gp ro.oplus.image.system_ext.area)" ;;
+      echo "ai_area=$(gp ro.oplus.image.system_ext.area)"
+      req_print ;;
   esac
 }
 
@@ -1256,6 +1534,9 @@ case "$c" in
   net)             cmd_net "$1" ;;
   push)            cmd_push "$1" ;;
   ai)              cmd_ai "$1" "$2" ;;
+  setup-export)    cmd_setup_export ;;
+  setup-show)      cmd_setup_show "$1" ;;
+  setup-import)    cmd_setup_import "$@" ;;
   pending)         echo "reboot_pending=$(reboot_pending)" ;;
   reboot)          log "reboot requested"; sync; svc power reboot </dev/null >/dev/null 2>&1 || reboot ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;
