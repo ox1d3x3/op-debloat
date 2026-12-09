@@ -47,7 +47,8 @@
   - *Reliable Google push:* keeps Google Play services out of Doze and the app freezer 24/7.
   - *Global connection check and time:* Wi-Fi internet check and clock sync through Google's servers instead of servers in China; originals restored when turned off.
   - Detects a Global phone running the China ROM (and the other way round).
-- **Optimise apps.** One tap recompiles all apps like Android's overnight job. Useful right after an OTA.
+- **Optimise apps.** One tap recompiles all apps like Android's overnight job. After an OTA it can also run by itself the next time the phone charges with the screen off.
+- **Automatic backups.** A full setup file is saved before every change (newest 5 kept in `/sdcard/debloater/backups`).
 - **Private DNS presets.** AdGuard, AdGuard Family, Mullvad, Cloudflare, Quad9, NextDNS or a custom host.
 - **Fast.** A single `cmd package` call per step. Package state is read once per batch. Jobs run in the background with live progress.
 

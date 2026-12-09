@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.3.0"
+VER="1.3.1"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -136,7 +136,7 @@ udir_init() {
   done
   [ -z "$UROOT" ] && UROOT="/data/media/0"
   UDIR="$UROOT/debloater"
-  mkdir -p "$UDIR/profiles" "$UDIR/exports" "$UDIR/import" 2>/dev/null
+  mkdir -p "$UDIR/profiles" "$UDIR/exports" "$UDIR/import" "$UDIR/backups" 2>/dev/null
   fix_media "$UDIR"
 }
 
@@ -378,6 +378,7 @@ run_batch() {
   OPID="$(date +%s)"
   sort -u "$list" | grep . >"$RUN/batch.cur"
   total=$(grep -c . "$RUN/batch.cur")
+  [ "$total" -gt 0 ] && auto_backup "before $action: $label"
   out_begin "$total" "$label"
   log "== $action '$label' ($total) mode=$MODE"
   while IFS= read -r p; do
@@ -539,6 +540,8 @@ cmd_info() {
   cmd_push status
   cmd_ai status x | grep -v '^gms_\|^ai_breeno='
   echo "reboot_pending=$(reboot_pending)"
+  cmd_autodex status
+  echo "auto_backup=$(conf_get auto_backup 1)"
   hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
@@ -578,8 +581,9 @@ cmd_webinit() {
   echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
-  desc_update
   cmd_apps --cached
+  # module page line: off the WebUI's critical path (own stdio, so the exec returns at once)
+  setsid nohup sh "$SELF" desc </dev/null >/dev/null 2>&1 &
 }
 
 # ---------------------------------------------------------------- profiles / export / import
@@ -659,7 +663,7 @@ cmd_export() {
 
 cmd_scan_imports() {
   udir_init
-  for d in "$UDIR/import" "$UDIR/exports" "$UROOT/Download"; do
+  for d in "$UDIR/import" "$UDIR/exports" "$UDIR/backups" "$UROOT/Download"; do
     [ -d "$d" ] || continue
     for f in "$d"/*.json "$d"/*.list "$d"/*.txt; do
       [ -f "$f" ] || continue
@@ -680,7 +684,7 @@ cmd_scan_imports() {
 # settings, Private DNS, removed apps, No Sleep apps and modes, custom profiles.
 # The layout is fixed (one item per line) so the shell can read it back without jq;
 # the WebUI rewrites picked files in the same layout before importing.
-SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
+SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall auto_dexopt auto_backup gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
 
 setup_write() {  # $1 = output file
   n_rm=0; n_ns=0; n_pf=0
@@ -738,6 +742,20 @@ cmd_setup_export() {
   fi
   sec() { sed -n "/^  \"$1\": \[/,/^  \]/p" "$f" | grep -c '^    '; }
   echo "COUNT removed=$(sec removed) nosleep=$(sec nosleep) profiles=$(sec profiles) settings=$(sed -n '/^  "settings": {/,/^  }/p' "$f" | grep -c '^    ')"
+}
+
+# Automatic backup: a full setup file before every batch change, newest 5 kept in
+# /sdcard/debloater/backups. Lets any change be rolled back with Import setup.
+auto_backup() {
+  [ "$(conf_get auto_backup 1)" = 1 ] || return 0
+  udir_init
+  d="$UDIR/backups"
+  mkdir -p "$d" 2>/dev/null
+  f="$d/auto_$(date +%Y%m%d-%H%M%S).json"
+  setup_write "$f" 2>/dev/null || return 0
+  ls -t "$d"/auto_*.json 2>/dev/null | tail -n +6 | while IFS= read -r o; do rm -f "$o"; done
+  fix_media "$d"
+  log "auto backup ($1): ${f##*/}"
 }
 
 is_setup_file() { grep -q '"format": *"op-debloat-setup"' "$1" 2>/dev/null; }
@@ -808,6 +826,7 @@ cmd_setup_import() {
   lock
   cache
   udir_init
+  auto_backup "before import"
   N_OK=0 N_SKIP=0 N_FAIL=0
   t=0
   want settings && t=$((t + $(grep -c . "$RUN/setup.settings")))
@@ -941,7 +960,10 @@ cmd_config() {
     set)
       k="$2"; v="$3"
       case "$k=$v" in
-        mode=uninstall|mode=disable|reapply_boot=[01]|bootguard=[01]|restore_on_uninstall=[01]|rom=auto|rom=cn|rom=glo) conf_set "$k" "$v"; echo "OK $k=$v" ;;
+        mode=uninstall|mode=disable|reapply_boot=[01]|bootguard=[01]|restore_on_uninstall=[01]|auto_backup=[01]|rom=auto|rom=cn|rom=glo) conf_set "$k" "$v"; echo "OK $k=$v" ;;
+        auto_dexopt=[01]) conf_set "$k" "$v"
+                          if [ "$v" = 1 ]; then cmd_autodex start >/dev/null; else cmd_autodex stop >/dev/null; fi
+                          desc_update; echo "OK $k=$v" ;;
         *) die "Invalid setting: $k=$v" ;;
       esac ;;
     *) [ -f "$CONF" ] && cat "$CONF" ;;
@@ -998,6 +1020,51 @@ cmd_dexopt() {
   fi
 }
 
+# ---------------------------------------------------------------- automatic Optimise after an OTA
+# After a system update the module waits in the background for a good moment
+# (charging, screen off, battery 20%+, steady for 20 minutes) and runs Optimise apps
+# once. It checks every 10 minutes and stops as soon as the build is optimised.
+screen_on() { dumpsys power </dev/null 2>/dev/null | cat | grep -m 1 'mWakefulness=' | grep -q 'Awake'; }
+autodex_due() { [ "$(conf_get auto_dexopt 1)" = 1 ] && [ -n "$(build_id)" ] && ! optimised_now; }
+autodex_pid() {
+  p="$(cat "$RUN/autodex.pid" 2>/dev/null)"
+  [ -n "$p" ] && is_ours "$p" && echo "$p"
+}
+cmd_autodex() {
+  case "$1" in
+    start)
+      autodex_due || return 0
+      autodex_pid >/dev/null && return 0
+      mkdir -p "$RUN"
+      setsid nohup sh "$SELF" autodex __loop </dev/null >/dev/null 2>&1 &
+      echo "OK waiting" ;;
+    stop)
+      p="$(autodex_pid)" && kill "$p" 2>/dev/null
+      rm -f "$RUN/autodex.pid"; echo "OK stopped" ;;
+    __loop)
+      echo $$ >"$RUN/autodex.pid"
+      log "auto optimise: new system build, waiting for charging with the screen off"
+      good=0 tries=0
+      while autodex_due; do
+        sleep "${OPD_AUTODEX_SLEEP:-600}"
+        autodex_due || break
+        battery_read
+        if [ "$CHG" = 1 ] && [ "$BAT" -ge 20 ] && ! screen_on; then good=$((good + 1)); else good=0; fi
+        [ "$good" -ge 2 ] || continue
+        tries=$((tries + 1))
+        log "auto optimise: starting (battery $BAT%, attempt $tries)"
+        sh "$SELF" dexopt >/dev/null 2>&1
+        if optimised_now; then log "auto optimise: done"; break; fi
+        good=0
+        [ "$tries" -ge 3 ] && { log "auto optimise: stopped after 3 attempts (Android kept cancelling it)"; break; }
+      done
+      rm -f "$RUN/autodex.pid" ;;
+    *)
+      echo "auto_dexopt=$(conf_get auto_dexopt 1)"
+      autodex_pid >/dev/null && echo "autodex_waiting=1" || echo "autodex_waiting=0" ;;
+  esac
+}
+
 # ---------------------------------------------------------------- live status (module page)
 # One compact line in module.prop so the root manager's module page shows the state
 # at a glance. Updated at boot, after every change and by the No Sleep watcher.
@@ -1036,7 +1103,9 @@ status_line() {
   elif [ "$ns_on" != 1 ]; then w="⛔ (turned off)"
   elif [ "$ns_healthy" = 1 ]; then w="✅"
   else w="⛔ (not running)"; fi
-  if optimised_now; then o="✅"; else o="⛔ (run after OTA)"; fi
+  if optimised_now; then o="✅"
+  elif [ "$(conf_get auto_dexopt 1)" = 1 ]; then o="⛔ (auto when charging)"
+  else o="⛔ (run after OTA)"; fi
   eval "$(gms_status)"
   case "${gms_restricted:-?}" in
     0) [ "$gms_unlock" = 1 ] && g="✅ removed" || g="✅ none" ;;
@@ -1535,6 +1604,7 @@ case "$c" in
   push)            cmd_push "$1" ;;
   ai)              cmd_ai "$1" "$2" ;;
   setup-export)    cmd_setup_export ;;
+  autodex)         cmd_autodex "$1" ;;
   setup-show)      cmd_setup_show "$1" ;;
   setup-import)    cmd_setup_import "$@" ;;
   pending)         echo "reboot_pending=$(reboot_pending)" ;;

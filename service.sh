@@ -77,6 +77,9 @@ grep -q '^net_global=1' "$BASE/config" 2>/dev/null && sh "$ENG" net reapply >/de
 # --- AI and gestures: keep Gemini as assistant and the switches on if the ROM reset them ---
 grep -qE '^ai_(power|cts)=1' "$BASE/config" 2>/dev/null && sh "$ENG" ai reapply >/dev/null 2>&1
 
+# --- new system build: optimise apps once, the next time the phone charges with the screen off ---
+sh "$ENG" autodex start >/dev/null 2>&1
+
 # --- module page status line ---
 sh "$ENG" desc >/dev/null 2>&1
 exit 0

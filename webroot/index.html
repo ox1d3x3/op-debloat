@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1300" />
+  <link rel="stylesheet" href="style.css?v=1310" />
 </head>
 <body>
   <div class="app" id="app">
@@ -206,6 +206,8 @@
             <label class="btn file">Import setup…<input type="file" id="setupPick" accept=".json,application/json" /></label>
           </div>
           <div id="setupResult" class="result" hidden></div>
+          <label class="setting"><span><b>Back up before every change</b><small>Saves a full setup file before each removal, restore or import, keeping the newest 5 in <code>/sdcard/debloater/backups</code>. Any of them can be imported to go back.</small></span>
+            <span class="switch"><input type="checkbox" data-conf="auto_backup" /><i></i></span></label>
         </div>
 
         <div class="card">
@@ -301,8 +303,10 @@
 
         <div class="card">
           <div class="card-title">Optimise apps</div>
-          <p class="muted">Recompiles all apps the way Android does overnight. Not needed on Android 14+, but handy right after an OTA if apps feel slow. Takes 5–15 minutes; best while charging.</p>
-          <div class="btnrow"><button class="btn primary" id="btnDexopt">Optimise apps</button></div>
+          <p class="muted">Recompiles all apps the way Android does overnight. Handy right after an OTA if apps feel slow. Takes 5–15 minutes; best while charging.</p>
+          <label class="setting"><span><b>Optimise automatically after a system update</b><small>After an OTA, runs once the next time the phone charges with the screen off (battery 20%+). Checks every 10 minutes until done, then stops.</small></span>
+            <span class="switch"><input type="checkbox" data-conf="auto_dexopt" /><i></i></span></label>
+          <div class="btnrow"><button class="btn primary" id="btnDexopt">Optimise apps now</button></div>
           <p class="muted" id="dexoptLast"></p>
         </div>
 
@@ -352,6 +356,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1300"></script>
+  <script type="module" src="app.js?v=1310"></script>
 </body>
 </html>
