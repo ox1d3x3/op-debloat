@@ -191,8 +191,8 @@ release() {  # pkg reason
   log "sleep   $1 ($2)"
 }
 
-ps_snapshot() {
-  ps -A -o PID,NAME 2>/dev/null | sed 1d >"$RUN/ns.ps"
+ps_snapshot() {  # written to a temp file first: the watcher and the WebUI may both take one
+  ps -A -o PID,NAME 2>/dev/null | sed 1d >"$RUN/ns.ps.$$" && mv -f "$RUN/ns.ps.$$" "$RUN/ns.ps"
 }
 
 pids_of() {  # pkg -> pids of pkg and pkg:service processes
@@ -290,7 +290,7 @@ start_app() {
   p="$1"; HOW=""
   discover "$p"
   date +%s >"$NSD/$p.r"
-  n="$(cat "$RUN/ns.revives" 2>/dev/null)"; echo $(( ${n:-0} + 1 )) >"$RUN/ns.revives"
+  rvn="$(cat "$RUN/ns.revives" 2>/dev/null)"; echo $(( ${rvn:-0} + 1 )) >"$RUN/ns.revives"
   if [ "$2" = manual ] || [ ! -f "$NSD/$p.nl" ]; then
     if try_silent "$p"; then
       rm -f "$NSD/$p.f" "$NSD/$p.nl"; echo "$HOW" >"$NSD/$p.m"
@@ -405,7 +405,7 @@ a11y_check() {
   settings put secure enabled_accessibility_services "${cur:+$cur:}$add" </dev/null >/dev/null 2>&1
   settings put secure accessibility_enabled 1 </dev/null >/dev/null 2>&1
   log "a11y    turned back on: $add"
-  n="$(cat "$RUN/a11y.fixes" 2>/dev/null)"; echo $(( ${n:-0} + 1 )) >"$RUN/a11y.fixes"
+  afn="$(cat "$RUN/a11y.fixes" 2>/dev/null)"; echo $(( ${afn:-0} + 1 )) >"$RUN/a11y.fixes"
 }
 cmd_a11y() {
   case "$1" in
@@ -659,9 +659,19 @@ case "$cmd" in
   stop)         stop_daemon; echo "stopped" ;;
   release-all)  cmd_release_all "$1" ;;
   log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
-  health)       n="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
+  health)       hn="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
                 a="$(grep -c . "$A11Y" 2>/dev/null)"
-                echo "ns_apps=${n:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}" ;;
+                r=0
+                if [ "${hn:-0}" -gt 0 ]; then
+                  ps_snapshot
+                  while IFS="$TAB" read -r p mode uid added; do
+                    [ -n "$p" ] && [ -n "$(pids_of "$p")" ] && r=$((r + 1))
+                  done <"$NSL"
+                fi
+                phase
+                echo "ns_apps=${hn:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}"
+                echo "ns_running=$r"; echo "ns_phase=$PHASE"
+                echo "ns_agg=$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null || echo 0)" ;;
   a11y)         cmd_a11y "$@" ;;
   *)            usage ;;
 esac

@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.3.2";
+const VERSION = "1.3.3";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -341,8 +341,13 @@ function renderStatus() {
   const put = (id, cls, txt) => { const el = $(id); el.className = cls; el.textContent = txt; };
   if (!n) put("#stWatch", "idle", "⛔ No apps added");
   else if (st.on === "0") put("#stWatch", "idle", "⛔ Turned off");
-  else if (st.daemon === "1") put("#stWatch", "ok", `✅ Running · ${n} app${n > 1 ? "s" : ""}`);
-  else put("#stWatch", "bad", "⛔ Not running");
+  else if (st.daemon !== "1") put("#stWatch", "bad", "⛔ Not running");
+  else {
+    const run = S.ns.apps.filter((a) => a.running).length;
+    const night = st.phase === "bedtime" || st.phase === "lowbat";
+    if (night) put("#stWatch", "ok", `✅ ${run}/${n} running · ${st.phase === "lowbat" ? "low battery" : "bedtime"}`);
+    else put("#stWatch", run >= n ? "ok" : "bad", `${run >= n ? "✅" : "⛔"} ${run}/${n} apps running`);
+  }
   if (i.optimised === "1") put("#stOpt", "ok", "✅ This build");
   else put("#stOpt", "bad", "⛔ Run Optimise apps");
   const gR = i.gms_restricted, gOn = i.gms_unlock === "1";
