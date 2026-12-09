@@ -80,6 +80,10 @@ grep -qE '^ai_(power|cts)=1' "$BASE/config" 2>/dev/null && sh "$ENG" ai reapply 
 # --- new system build: optimise apps once, the next time the phone charges with the screen off ---
 sh "$ENG" autodex start >/dev/null 2>&1
 
+# --- try before removing: finish trials that ended; keep Google Phone / Messages as defaults ---
+[ -s "$BASE/trial.tsv" ] && sh "$ENG" trial-check >/dev/null 2>&1
+grep -q '^google_defaults=1' "$BASE/config" 2>/dev/null && sh "$ENG" defaults reapply >/dev/null 2>&1
+
 # --- module page status line ---
 sh "$ENG" desc >/dev/null 2>&1
 exit 0

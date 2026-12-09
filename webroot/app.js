@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.3.3";
+const VERSION = "1.3.4";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -100,6 +100,10 @@ function applyInit(sec) {
     const i = l.indexOf("=");
     if (i > 0) S.info[l.slice(0, i)] = l.slice(i + 1);
   }
+  S.trials = (sec.TRIALS || []).filter((l) => l.startsWith("T|")).map((l) => {
+    const [, pkg, end, start, method] = l.split("|");
+    return { pkg, end: +end, start: +start, method };
+  });
   S.protect = { exact: new Set(), globs: [] };
   for (const l of sec.PROTECT || []) {
     if (l.includes("*")) S.protect.globs.push(new RegExp("^" + l.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$"));
@@ -356,8 +360,23 @@ function renderStatus() {
   else put("#stGms", "idle", "Unknown");
 }
 
+function renderTrials() {
+  const t = S.trials || [];
+  $("#trialCard").hidden = !t.length;
+  if (!t.length) return;
+  const now = Date.now() / 1000;
+  $("#trialList").innerHTML = t.map((x, i) => {
+    const left = Math.max(0, x.end - now);
+    const when = left < 3600 ? "ends within the hour" : left < 86400 ? `ends in ${Math.round(left / 3600)} h` : `ends in ${Math.round(left / 86400)} day${Math.round(left / 86400) === 1 ? "" : "s"}`;
+    const a = S.apps.get(x.pkg);
+    return `<div class="reqrow"><span><b>${esc(a ? label(a) : x.pkg)}</b><small>${when} · ${x.method === "suspended" ? "paused" : "disabled"}</small></span>
+      <span class="btnrow"><button class="btn sm" data-trial-restore="${i}">Restore</button><button class="btn sm danger" data-trial-end="${i}">Remove now</button></span></div>`;
+  }).join("");
+}
+
 function renderHome() {
   renderStatus();
+  renderTrials();
   const apps = [...S.apps.values()];
   $("#stMine").textContent = apps.filter((a) => a.mine).length;
   $("#stBloat").textContent = apps.filter(isBloat).length;
@@ -615,12 +634,34 @@ function confirmRemove(pkgs, title = "Remove apps") {
     title,
     body,
     buttons: [{ label: "Cancel" }, {
+      label: "Try first", id: "btnTryFirst", disabled: needAck,
+      onClick: () => setTimeout(() => confirmTrial(apps.map((a) => a.pkg)), 0),
+    }, {
       label: `Remove ${apps.length}`, cls: "danger", id: "btnDoRemove", disabled: needAck,
       onClick: () => runJob(title, ["remove", "--label", title.replace(/[“”]/g, ""), ...apps.map((a) => a.pkg)]),
     }],
   });
-  if (needAck) $("#ackBox").onchange = (e) => ($("#btnDoRemove").disabled = !e.target.checked);
+  if (needAck) $("#ackBox").onchange = (e) => { $("#btnDoRemove").disabled = !e.target.checked; $("#btnTryFirst").disabled = !e.target.checked; };
   return m;
+}
+
+// Try before removing: disable now, uninstall when the trial ends
+function confirmTrial(pkgs) {
+  const body = document.createElement("div");
+  body.innerHTML = `<p><b>${pkgs.length}</b> app(s) are disabled now. If nothing breaks, they're uninstalled automatically when the trial ends. Restore any of them from the Home tab before then.</p>
+    <div class="seg" id="trialDays"><button data-d="1">1 day</button><button data-d="3" class="on">3 days</button><button data-d="7">7 days</button></div>`;
+  body.querySelector("#trialDays").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    for (const x of body.querySelectorAll("#trialDays button")) x.classList.toggle("on", x === b);
+  };
+  modal({
+    title: "Try before removing",
+    body,
+    buttons: [{ label: "Cancel" }, { label: "Start trial", cls: "primary", onClick: () => {
+      const d = body.querySelector("#trialDays .on")?.dataset.d || "3";
+      runJob(`Try for ${d} day${d === "1" ? "" : "s"}`, ["trial", d, "--label", `Try for ${d} days`, ...pkgs]);
+    } }],
+  });
 }
 
 function confirmRestore(pkgs, title = "Restore apps") {
@@ -980,6 +1021,10 @@ const AI_REQ = [
   { k: "gemini", pkg: "com.google.android.apps.bard", name: "Gemini", why: "For Gemini. Without it, Google Assistant opens" },
   { k: "store", pkg: "com.android.vending", name: "Play Store", why: "To install the apps above" },
 ];
+const DEF_REQ = [
+  { k: "dialer", pkg: "com.google.android.dialer", name: "Google Phone", why: "Phone app" },
+  { k: "messages", pkg: "com.google.android.apps.messaging", name: "Google Messages", why: "SMS app" },
+];
 const REQ_TXT = { ok: "✅ Installed", missing: "Not installed", uninstalled: "Removed", disabled: "Disabled", suspended: "Paused" };
 const reqOk = (k) => S.info["req_" + k] === "ok";
 function reqRow(r) {
@@ -1057,6 +1102,20 @@ function renderTools() {
   $("#cnHint").textContent = i.converted === "1"
     ? "This Global phone runs the China ROM. The tools below bring back the Google behaviour of the Global ROM."
     : "China ROM detected. Turn these on if you use Google apps outside China.";
+  // Google Phone and Messages
+  const defOk = S.info.req_dialer === "ok" || S.info.req_messages === "ok";
+  $("#defOn").checked = S.info.google_defaults === "1";
+  $("#defReq").innerHTML = DEF_REQ.filter((r) => S.info["req_" + r.k] !== "ok" || S.info.google_defaults === "1")
+    .map((r) => {
+      const st = S.info["req_" + r.k] || "?";
+      const holder = r.k === "dialer" ? S.info.def_dialer : S.info.def_sms;
+      const isDef = holder === r.pkg;
+      const txt = st === "ok" ? (isDef ? "✅ Default" : "Installed") : REQ_TXT[st] || st;
+      const btn = st === "ok" ? "" : st === "missing" ? `<button class="btn sm primary" data-req-store="${r.pkg}">Install</button>`
+        : `<button class="btn sm primary" data-req-fix="${r.pkg}">${st === "disabled" ? "Enable" : "Restore"}</button>`;
+      return `<div class="reqrow"><span><b>${r.name}</b><small>${r.why}</small></span><span class="st ${st === "ok" ? "ok" : "bad"}">${txt}</span>${btn}</div>`;
+    }).join("");
+  void defOk;
   // AI and gestures
   renderReq();
   const aiP = i.ai_power === "1", gsa = reqOk("gsa") && reqOk("gms"), breeno = Number(i.ai_breeno) || 0;
@@ -1290,6 +1349,34 @@ function wire() {
     renderTools();
   };
   $("#aiReq").onclick = (e) => { const b = e.target.closest("button"); if (b) reqAction(b); };
+  $("#defReq").onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    await reqAction(b);
+    const r = await eng(["defaults", "status"]);
+    for (const l of r.stdout.split("\n")) { const k = l.indexOf("="); if (k > 0) S.info[l.slice(0, k)] = l.slice(k + 1).trim(); }
+    renderTools();
+  };
+  $("#defOn").onchange = async (e) => {
+    const on = e.target.checked;
+    const r = await eng(["defaults", on ? "on" : "off"]);
+    if (r.stdout.includes("E NEED")) { e.target.checked = false; return toast("Install Google Phone or Google Messages first (listed below)"); }
+    if (!r.stdout.includes("OK")) { e.target.checked = !on; return toast("Could not change setting"); }
+    const st = await eng(["defaults", "status"]);
+    for (const l of st.stdout.split("\n")) { const k = l.indexOf("="); if (k > 0) S.info[l.slice(0, k)] = l.slice(k + 1).trim(); }
+    toast(on ? "Google Phone and Messages are now the defaults" : "Previous default apps restored");
+    renderTools();
+  };
+  $("#trialList").onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const t = S.trials[+(b.dataset.trialRestore ?? b.dataset.trialEnd)];
+    if (!t) return;
+    if (b.dataset.trialRestore != null) return confirmRestore([t.pkg], "Restore app on trial");
+    modal({
+      title: "Finish trial now",
+      body: `<p>${esc(S.apps.get(t.pkg) ? label(S.apps.get(t.pkg)) : t.pkg)} will be uninstalled for user 0 now. It can still be restored later.</p>`,
+      buttons: [{ label: "Cancel" }, { label: "Remove now", cls: "danger", onClick: () => runJob("Finish trial", ["trial-end", t.pkg]) }],
+    });
+  };
   $("#aiPower").onchange = async (e) => {
     const on = e.target.checked;
     e.target.disabled = true;

@@ -36,6 +36,7 @@
   - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
   - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
 - **Full setup backup.** Export settings, Private DNS, removed apps, No Sleep apps and profiles to one file, and import it on this or another phone (choose which parts).
+- **Try before removing.** Disable apps for 1, 3 or 7 days first; they're uninstalled when the trial ends unless restored.
 - **One-tap undo.** Restores the last batch. *Restore everything* brings back every app OP Debloater removed.
 - **Re-apply after OTA.** Removes tracked apps again if an update brought them back. Can run automatically on boot.
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
@@ -48,6 +49,7 @@
   - *Remove CN GMS restrictions:* hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
   - *Reliable Google push:* keeps Google Play services out of Doze and the app freezer 24/7.
   - *Global connection check and time:* Wi-Fi internet check and clock sync through Google's servers instead of servers in China; originals restored when turned off.
+  - *Google Phone and Messages as default apps*, kept as defaults; previous apps restored when turned off.
   - Detects a Global phone running the China ROM (and the other way round).
 - **Optimise apps.** One tap recompiles all apps like Android's overnight job. After an OTA it can also run by itself the next time the phone charges with the screen off.
 - **Automatic backups.** A full setup file is saved before every change (newest 5 kept in `/sdcard/debloater/backups`).
@@ -124,6 +126,8 @@ debloater dexopt                optimise (recompile) all apps, like the overnigh
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
 debloater setup-export          export the full setup (settings, DNS, removed, No Sleep, profiles)
 debloater setup-import FILE     import a setup (--only settings,dns,profiles,nosleep,removed)
+debloater trial 3 pkg1 pkg2     try before removing: disable now, uninstall after 3 days
+debloater defaults on           Google Phone and Messages as default apps
 debloater ai req                Google apps the AI features need, and their state
 debloater ai power on           hold power for Gemini instead of Breeno (reboot to apply)
 debloater ai cts on|off         Circle to Search on the gesture bar

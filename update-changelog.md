@@ -1,8 +1,18 @@
-## v1.3.3 - No Sleep at a glance
+## v1.3.4 - Try before removing, Google default apps
 
 ### New
-- **The module page shows how many No Sleep apps are running**, for example "No Sleep: ✅ 4/4 running" or "⛔ 3/4 running". At bedtime it reads "3/4 running (bedtime, 1 kept 24/7)", because only Aggressive apps are meant to run then.
-- **The Home tab status card** shows the same running/selected count.
+- **Try before removing.** In the Remove dialog, tap **Try first** and pick 1, 3 or 7 days.
+  - The apps are only disabled for now.
+  - When the trial ends they're uninstalled for user 0 automatically, and a notification says so.
+  - An **On trial** card on the Home tab shows each app with its time left, plus **Restore** and **Remove now** buttons.
+  - Apps restored during the trial simply leave the list.
+  - Trials are checked at boot, when the WebUI opens and hourly by the watcher.
+  - Terminal: `debloater trial 3 pkg...`, `trial-list`, `trial-end pkg`.
+- **Google Phone and Messages as default apps** (Tools > China ROM tools).
+  - Sets Google Phone as the phone app and Google Messages as the SMS app, and puts them back at boot if ColorOS switches.
+  - Your previous apps are recorded and restored when turned off or when the module is removed.
+  - Shows whether each app is installed, with Install / Restore buttons.
+  - Terminal: `debloater defaults on|off`.
 
 ### Fixed
-- The watcher and the WebUI could read the process list while the other was rewriting it, so an app could briefly be seen as not running. The list is now replaced in one step.
+- A count in the No Sleep status could print an extra "0", which showed as a harmless error in the log.
