@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.3.3"
+VER="1.3.4"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -548,6 +548,8 @@ cmd_info() {
   echo "reboot_pending=$(reboot_pending)"
   cmd_autodex status
   echo "auto_backup=$(conf_get auto_backup 1)"
+  cmd_defaults status
+  tn="$(grep -c . "$TRIAL" 2>/dev/null)"; echo "trials=${tn:-0}"
   echo "catalog_src=$([ "$CUPD_ON" = 1 ] && echo updated || echo module)"
   echo "catalog_time=$(cat "$CUPD/.time" 2>/dev/null)"
   echo "catalog_n=$(cat_pkgs "$CATALOG" | grep -c .)"
@@ -590,6 +592,8 @@ cmd_webinit() {
   echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
+  echo "@TRIALS"; cmd_trial_list
+  [ -n "$(trial_due)" ] && setsid nohup sh "$SELF" trial-check </dev/null >/dev/null 2>&1 &
   cmd_apps --cached
   # module page line: off the WebUI's critical path (own stdio, so the exec returns at once)
   setsid nohup sh "$SELF" desc </dev/null >/dev/null 2>&1 &
@@ -688,6 +692,128 @@ cmd_scan_imports() {
   done
 }
 
+# ---------------------------------------------------------------- try before removing
+# "trial DAYS pkg..." disables the apps (always disable, never uninstall) and records an
+# end date in trial.tsv. When the trial ends, apps that are still off are uninstalled
+# for user 0 like a normal removal; apps restored in the meantime just leave the list.
+# Checked at boot, when the WebUI opens and hourly by the watcher.
+TRIAL="$BASE/trial.tsv"   # pkg  end-epoch  start-epoch
+
+cmd_trial() {
+  days="$1"; shift
+  case "$days" in ''|*[!0-9]*) die "usage: trial DAYS pkg... (or -f FILE)" ;; esac
+  [ "$days" -ge 1 ] && [ "$days" -le 30 ] || die "Trial must be 1-30 days"
+  collect "$@"
+  MODE=disable
+  run_batch remove "${LABEL:-Try for $days days}" "$RUN/batch.in"
+  now=$(date +%s); end=$((now + days * 86400))
+  while IFS= read -r p; do
+    case "$(state_method "$p")" in disabled|suspended) ;; *) continue ;; esac
+    [ -f "$TRIAL" ] && grep -v "^$(re_esc "$p")$TAB" "$TRIAL" >"$TRIAL.tmp" && mv -f "$TRIAL.tmp" "$TRIAL"
+    printf '%s\t%s\t%s\n' "$p" "$end" "$now" >>"$TRIAL"
+  done <"$RUN/batch.cur"
+  [ -s "$TRIAL" ] && log "trial: $(grep -c . "$TRIAL") app(s) on trial"
+  desc_update
+}
+
+trial_due() {  # prints packages whose trial has ended
+  [ -s "$TRIAL" ] || return 0
+  now=$(date +%s)
+  while IFS="$TAB" read -r p end start; do
+    [ -n "$p" ] && [ "${end:-0}" -le "$now" ] && echo "$p"
+  done <"$TRIAL"
+}
+
+cmd_trial_check() {
+  [ -s "$TRIAL" ] || return 0
+  # forget apps that were restored (or removed another way) during the trial
+  : >"$TRIAL.tmp"
+  while IFS="$TAB" read -r p end start; do
+    case "$(state_method "$p")" in disabled|suspended) printf '%s\t%s\t%s\n' "$p" "$end" "$start" >>"$TRIAL.tmp" ;; esac
+  done <"$TRIAL"
+  mv -f "$TRIAL.tmp" "$TRIAL"
+  trial_due >"$RUN/trial.due"
+  if [ -s "$RUN/trial.due" ]; then
+    n=$(grep -c . "$RUN/trial.due")
+    MODE=uninstall
+    run_batch remove "Trial finished" "$RUN/trial.due" >/dev/null
+    # keep rows whose package is not in the due list
+    : >"$TRIAL.tmp"
+    while IFS="$TAB" read -r p end start; do
+      grep -qxF "$p" "$RUN/trial.due" || printf '%s\t%s\t%s\n' "$p" "$end" "$start" >>"$TRIAL.tmp"
+    done <"$TRIAL"
+    mv -f "$TRIAL.tmp" "$TRIAL"
+    log "trial: finished for $n app(s), removed"
+    cmd notification post -S bigtext -t "OP Debloater" opd_trial \
+      "Trial finished: $n app(s) removed. Open OP Debloater to restore any of them." </dev/null >/dev/null 2>&1
+  fi
+  [ -s "$TRIAL" ] || rm -f "$TRIAL"
+  return 0
+}
+
+cmd_trial_list() {
+  [ -s "$TRIAL" ] || return 0
+  while IFS="$TAB" read -r p end start; do
+    [ -n "$p" ] && echo "T|$p|$end|$start|$(state_method "$p")"
+  done <"$TRIAL"
+}
+
+cmd_trial_end() {  # finish now (remove) for the given packages
+  [ -s "$TRIAL" ] || { echo "OK"; return 0; }
+  now=$(date +%s)
+  : >"$TRIAL.tmp"
+  while IFS="$TAB" read -r p end start; do
+    hit=0; for x in "$@"; do [ "$x" = "$p" ] && hit=1; done
+    [ "$hit" = 1 ] && end=$now
+    printf '%s\t%s\t%s\n' "$p" "$end" "$start" >>"$TRIAL.tmp"
+  done <"$TRIAL"
+  mv -f "$TRIAL.tmp" "$TRIAL"
+  cmd_trial_check
+}
+
+# ---------------------------------------------------------------- Google Phone and Messages as defaults
+# Sets the dialer and SMS roles to Google Phone / Google Messages and keeps them there
+# (re-checked at boot). The original holders are recorded and restored exactly.
+DEF_ORIG="$BASE/defaults.orig"
+GDIALER="com.google.android.dialer"
+GMSG="com.google.android.apps.messaging"
+role_of() { cmd role get-role-holders "$1" </dev/null 2>/dev/null | cat | tr -d '[] ' | head -n 1; }
+pkg_ok() { [ -n "$(pmc list packages "$1" | grep -x "package:$1")" ] && [ -z "$(pmc list packages -d "$1" | grep -x "package:$1")" ]; }
+def_apply() {
+  for e in "android.app.role.DIALER:$GDIALER" "android.app.role.SMS:$GMSG"; do
+    r="${e%%:*}"; p="${e#*:}"
+    pkg_ok "$p" || continue
+    grep -q "^$r$TAB" "$DEF_ORIG" 2>/dev/null || printf '%s\t%s\n' "$r" "$(role_of "$r")" >>"$DEF_ORIG"
+    [ "$(role_of "$r")" = "$p" ] || cmd role add-role-holder --user 0 "$r" "$p" </dev/null >/dev/null 2>&1
+  done
+}
+cmd_defaults() {
+  case "$1" in
+    on)
+      pkg_ok "$GDIALER" || pkg_ok "$GMSG" || { echo "E NEED dialer"; return 1; }
+      conf_set google_defaults 1; def_apply
+      log "defaults: Google Phone / Messages set as default apps"; echo "OK on" ;;
+    off)
+      conf_set google_defaults 0
+      if [ -s "$DEF_ORIG" ]; then
+        while IFS="$TAB" read -r r p; do
+          [ -n "$r" ] || continue
+          if [ -n "$p" ]; then cmd role add-role-holder --user 0 "$r" "$p" </dev/null >/dev/null 2>&1
+          else cmd role remove-role-holder --user 0 "$r" "$(role_of "$r")" </dev/null >/dev/null 2>&1; fi
+        done <"$DEF_ORIG"
+        rm -f "$DEF_ORIG"
+      fi
+      log "defaults: original phone and messages apps restored"; echo "OK off" ;;
+    reapply) [ "$(conf_get google_defaults 0)" = 1 ] && def_apply; return 0 ;;
+    *)
+      echo "google_defaults=$(conf_get google_defaults 0)"
+      d="$(role_of android.app.role.DIALER)"; m="$(role_of android.app.role.SMS)"
+      echo "def_dialer=$d"; echo "def_sms=$m"
+      pkg_ok "$GDIALER" && echo "req_dialer=ok" || echo "req_dialer=$(req_state "$GDIALER")"
+      pkg_ok "$GMSG" && echo "req_messages=ok" || echo "req_messages=$(req_state "$GMSG")" ;;
+  esac
+}
+
 # ---------------------------------------------------------------- catalog updates
 # The WebUI downloads the latest data files from GitHub into a folder and calls
 # "catalog-install DIR". Every file is checked before anything is replaced.
@@ -735,7 +861,7 @@ cmd_catalog_reset() { rm -rf "$CUPD"; log "catalog: back to the bundled catalog"
 # settings, Private DNS, removed apps, No Sleep apps and modes, custom profiles.
 # The layout is fixed (one item per line) so the shell can read it back without jq;
 # the WebUI rewrites picked files in the same layout before importing.
-SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall auto_dexopt auto_backup gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
+SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall auto_dexopt auto_backup google_defaults gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
 
 setup_write() {  # $1 = output file
   n_rm=0; n_ns=0; n_pf=0
@@ -900,6 +1026,7 @@ cmd_setup_import() {
                     sh "$SELF" ai power "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         ai_cts)     sh "$SELF" ai cts "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         net_global) sh "$SELF" net "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
+        google_defaults) sh "$SELF" defaults "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         ns_*)       sh "$SELFDIR/nosleep" set "$k" "$v" >/dev/null 2>&1 ;;
         *)          conf_set "$k" "$v" ;;
       esac
@@ -1377,7 +1504,7 @@ req_print() {
 # Bring a required app back (restore / enable / unsuspend), or open its Play Store page.
 req_fix() {
   p="$1"
-  case " $AI_REQ " in *":$p "*) ;; *) die "Not a required app: $p" ;; esac
+  case " $AI_REQ dialer:com.google.android.dialer messages:com.google.android.apps.messaging " in *":$p "*) ;; *) die "Not a required app: $p" ;; esac
   cache
   case "$(req_state "$p")" in
     ok) echo "OK already" ;;
@@ -1610,6 +1737,9 @@ Usage: debloater [command] [args]
   ai power on|off              hold power for Gemini instead of Breeno (reboot to apply)
   ai cts on|off                Circle to Search on the gesture bar / home key
   ai status                    AI and gestures status
+  trial DAYS pkg...            try before removing: disable now, uninstall after DAYS
+  trial-list | trial-end pkg   apps on trial | finish a trial now
+  defaults on|off              Google Phone and Messages as default apps
   config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
   nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
 Catalog: rom=auto|cn|glo (active: $ROM)
@@ -1666,6 +1796,11 @@ case "$c" in
   push)            cmd_push "$1" ;;
   ai)              cmd_ai "$1" "$2" ;;
   setup-export)    cmd_setup_export ;;
+  trial)           cmd_trial "$@" ;;
+  trial-check)     cmd_trial_check ;;
+  trial-list)      cmd_trial_list ;;
+  trial-end)       cmd_trial_end "$@" ;;
+  defaults)        cmd_defaults "$1" ;;
   catalog-install) cmd_catalog_install "$1" ;;
   catalog-reset)   cmd_catalog_reset ;;
   autodex)         cmd_autodex "$1" ;;

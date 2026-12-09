@@ -490,6 +490,11 @@ daemon() {
     [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
     # refresh the module status line about every 5 minutes (it only writes when it changed)
     now=$(date +%s)
+    # trials that ended (try before removing): checked hourly
+    if [ -s "$BASE/trial.tsv" ] && [ $((now - ${last_trial:-0})) -ge 3600 ]; then
+      last_trial=$now
+      setsid nohup sh "${SELF%/*}/debloater" trial-check </dev/null >/dev/null 2>&1 &
+    fi
     if [ $((now - ${last_desc:-0})) -ge 290 ]; then
       last_desc=$now
       sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
@@ -605,7 +610,7 @@ cmd_webdump() {
   echo "S|iv=$(cat "$RUN/ns.iv" 2>/dev/null)"
   [ -n "$dp" ] && watcher_cost
   echo "S|revived=$(cat "$RUN/ns.revives" 2>/dev/null || echo 0)"
-  echo "S|a11y_kept=$(grep -c . "$A11Y" 2>/dev/null || echo 0)"
+  ak="$(grep -c . "$A11Y" 2>/dev/null)"; echo "S|a11y_kept=${ak:-0}"
   echo "S|a11y_fixes=$(cat "$RUN/a11y.fixes" 2>/dev/null || echo 0)"
   while IFS="$TAB" read -r p mode uid added; do
     [ -z "$p" ] && continue
@@ -671,7 +676,7 @@ case "$cmd" in
                 phase
                 echo "ns_apps=${hn:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}"
                 echo "ns_running=$r"; echo "ns_phase=$PHASE"
-                echo "ns_agg=$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null || echo 0)" ;;
+                ag="$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null)"; echo "ns_agg=${ag:-0}" ;;
   a11y)         cmd_a11y "$@" ;;
   *)            usage ;;
 esac

@@ -405,3 +405,4 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 .costgrid div { padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--fg, #111) 4%, transparent); }
 .costgrid b { display: block; font-size: 16px; color: var(--fg, #111); }
 .costgrid small { opacity: .75; }
+.reqrow .btnrow { margin: 0; flex-wrap: nowrap; gap: 6px; }
