@@ -33,6 +33,7 @@
 - **Export / Import.**
   - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
   - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
+- **Full setup backup.** Export settings, Private DNS, removed apps, No Sleep apps and profiles to one file, and import it on this or another phone (choose which parts).
 - **One-tap undo.** Restores the last batch. *Restore everything* brings back every app OP Debloater removed.
 - **Re-apply after OTA.** Removes tracked apps again if an update brought them back. Can run automatically on boot.
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
@@ -116,6 +117,9 @@ debloater export                export removed list
 debloater dns adguard           Private DNS preset (or off / <host>)
 debloater dexopt                optimise (recompile) all apps, like the overnight job; needs charging
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
+debloater setup-export          export the full setup (settings, DNS, removed, No Sleep, profiles)
+debloater setup-import FILE     import a setup (--only settings,dns,profiles,nosleep,removed)
+debloater ai req                Google apps the AI features need, and their state
 debloater ai power on           hold power for Gemini instead of Breeno (reboot to apply)
 debloater ai cts on|off         Circle to Search on the gesture bar
 debloater push on               keep Google Play services awake 24/7 (reliable notifications)

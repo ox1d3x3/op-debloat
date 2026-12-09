@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1210" />
+  <link rel="stylesheet" href="style.css?v=1300" />
 </head>
 <body>
   <div class="app" id="app">
@@ -199,7 +199,17 @@
       <!-- BACKUP -->
       <section class="view" data-view="backup" hidden>
         <div class="card">
-          <div class="card-title">Export</div>
+          <div class="card-title">Full setup</div>
+          <p class="muted">Everything in one file: settings, Private DNS, removed apps, No Sleep apps and your profiles. Use it to move your setup to another phone or to set up again after a reset. Importing only adds: apps that aren't in the file are left as they are.</p>
+          <div class="btnrow">
+            <button class="btn primary" id="btnSetupExport">Export setup</button>
+            <label class="btn file">Import setup…<input type="file" id="setupPick" accept=".json,application/json" /></label>
+          </div>
+          <div id="setupResult" class="result" hidden></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Export app lists</div>
           <p class="muted">Saves JSON + .list to <code id="expDir">/sdcard/debloater/exports</code> and a copy in Download.</p>
           <div class="btnrow">
             <button class="btn primary" id="btnExportMine">Export removed apps</button>
@@ -268,6 +278,7 @@
 
         <div class="card">
           <div class="card-title">AI and gestures</div>
+          <div class="reqlist" id="aiReq"></div>
           <label class="setting"><span><b>Hold power for Gemini</b><small>Long-press the power button to open Gemini instead of Breeno, with the normal vibration. Makes Gemini the default assistant and hides the region flag that sends the power key to Breeno. Systemless: turn it off and reboot to undo.</small></span>
             <span class="switch"><input type="checkbox" id="aiPower" /><i></i></span></label>
           <p class="muted" id="aiPowerState">–</p>
@@ -341,6 +352,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1210"></script>
+  <script type="module" src="app.js?v=1300"></script>
 </body>
 </html>
