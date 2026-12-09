@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -170,6 +170,20 @@ async function boot() {
       <div class="muted">Open OP Debloater from KernelSU, SukiSU Ultra, KSU Next or APatch.<br/>On Magisk use the WebUI X or KsuWebUI app,<br/>or run <code>su -c debloater</code> in Termux.</div>`;
     return;
   }
+  // Fast start: draw the last known state immediately, then refresh in the background.
+  const cached = readInitCache();
+  if (cached) {
+    try {
+      applyInit(sections(cached));
+      renderAll();
+      bootEl.hidden = true;
+      wire();
+      go(location.hash.slice(1) || "home");
+      loadLabels();
+      reload(false);   // fresh data replaces the cached view in a moment
+      return;
+    } catch { /* cache unusable: fall through to a normal start */ }
+  }
   $("#bootMsg").textContent = "Reading packages…";
   const ok = await reload(true);
   if (!ok) return;
@@ -177,6 +191,19 @@ async function boot() {
   wire();
   go(location.hash.slice(1) || "home");
   loadLabels();
+}
+
+const INIT_KEY = "opd.init";
+function readInitCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(INIT_KEY) || "null");
+    // same version and less than a week old
+    if (c && c.v === VERSION && Date.now() - c.t < 7 * 864e5 && String(c.out).includes("@INFO")) return c.out;
+  } catch {}
+  return null;
+}
+function writeInitCache(out) {
+  try { localStorage.setItem(INIT_KEY, JSON.stringify({ v: VERSION, t: Date.now(), out })); } catch {}
 }
 
 async function reload(first = false) {
@@ -198,6 +225,7 @@ async function reload(first = false) {
   }
   applyInit(sections(r.stdout));
   renderAll();
+  writeInitCache(r.stdout);
   return true;
 }
 
@@ -748,7 +776,7 @@ async function scanImports() {
   const rows = r.stdout.split("\n").filter((l) => l.startsWith("F|") || l.startsWith("B|")).map((l) => { const [t, path, size, mtime, count] = l.split("|"); return { setup: t === "B", path, size: +size, mtime: +mtime, count: +count }; });
   rows.sort((a, b) => b.mtime - a.mtime);
   box.innerHTML = rows.length
-    ? rows.map((f, i) => `<button class="file-row" data-i="${i}"><span><div class="fn">${esc(f.path.split("/").pop())}</div><div class="fm">${esc(f.path.replace(/\/[^/]*$/, ""))} · ${new Date(f.mtime * 1000).toLocaleString()}</div></span><span class="badge">${f.setup ? "Full setup" : f.count + " pkgs"}</span></button>`).join("")
+    ? rows.map((f, i) => `<button class="file-row" data-i="${i}"><span><div class="fn">${esc(f.path.split("/").pop())}</div><div class="fm">${esc(f.path.replace(/\/[^/]*$/, ""))} · ${new Date(f.mtime * 1000).toLocaleString()}</div></span><span class="badge">${f.setup ? (/\/backups\/auto_/.test(f.path) ? "Auto backup" : "Full setup") : f.count + " pkgs"}</span></button>`).join("")
     : `<div class="muted">No list files found. Put .json / .list / .txt files in the import folder or Download.</div>`;
   box.onclick = async (e) => {
     const b = e.target.closest(".file-row");
@@ -965,7 +993,9 @@ function renderTools() {
       ? "Not available on the China system build: ColorOS uses this gesture for its own screen recognition."
       : "This ROM doesn't include Circle to Search.";
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
-  $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. " : "⛔ Not run on this system build yet. ")
+  $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. "
+    : i.auto_dexopt === "1" ? "⏳ Not optimised on this build yet: runs automatically the next time the phone charges with the screen off. "
+    : "⛔ Not run on this system build yet. ")
     + (last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "");
 }
 
@@ -1105,7 +1135,7 @@ function wire() {
   }));
   $$("[data-conf]").forEach((c) => (c.onchange = async () => {
     const res = await eng(["config", "set", c.dataset.conf, c.checked ? "1" : "0"]);
-    if (res.stdout.includes("OK")) { S.info[c.dataset.conf] = c.checked ? "1" : "0"; toast("Saved"); }
+    if (res.stdout.includes("OK")) { S.info[c.dataset.conf] = c.checked ? "1" : "0"; toast("Saved"); renderTools(); }
     else { c.checked = !c.checked; toast("Could not save setting"); }
   }));
   $("#dnsSel").onchange = (e) => ($("#dnsCustom").hidden = e.target.value !== "custom");

@@ -1,17 +1,14 @@
-## v1.3.0 - Full setup backup and Google app checks
+## v1.3.1 - Automatic care and faster start
 
 ### New
-- **Full setup export and import** (Backup tab). One file holds everything: settings, Private DNS, removed apps, No Sleep apps and their modes, and your custom profiles.
-  - Export saves to `/sdcard/debloater/exports` with a copy in Download.
-  - Import shows what the file holds and which phone it came from. You pick the parts to bring in (settings, DNS, profiles, No Sleep, removed apps), and it runs with live progress.
-  - Importing only adds. Apps not in the file are left as they are, and apps that aren't on this phone are skipped.
-  - Boot-time settings in the file (GMS restrictions, Hold power for Gemini) bring up the reboot prompt.
-  - Setup files are recognised by Scan for files and by Import setup.
-  - Terminal: `debloater setup-export`, `setup-show FILE`, `setup-import FILE [--only settings,dns,profiles,nosleep,removed]`.
-- **Google app checks for AI and gestures.** The card lists the apps each feature needs (Google Play services, Google app, Gemini, Play Store) with their live state: installed, not installed, removed or disabled.
-  - **Restore** or **Enable** brings back an app that was removed or disabled, including apps removed by OP Debloater.
-  - **Install** opens the Play Store page, and the list re-checks when you come back.
-  - Turning on Hold power for Gemini or Circle to Search without the required apps opens a dialog to install or restore them first.
-  - Without the Gemini app, the card says that Google Assistant opens instead.
-- **Protection:** while an AI feature is on, the Google app and Gemini can't be removed by mistake.
-- The module status line shows "Google app missing" if it disappears while Hold power for Gemini is on.
+- **Optimise automatically after a system update** (Tools > Optimise apps, on by default).
+  - After an OTA, Optimise apps runs once by itself the next time the phone is charging with the screen off (battery 20% or more, steady for 20 minutes).
+  - It checks every 10 minutes only until the new build is optimised, then stops. If Android cancels the job, it tries again later, up to 3 times.
+  - The module page shows "System optimised: ⛔ (auto when charging)" while it waits.
+- **Back up before every change** (Backup tab, on by default).
+  - A full setup file is saved before each removal, restore or setup import, and the newest 5 are kept in `/sdcard/debloater/backups`.
+  - They appear under Scan for files as "Auto backup" and can be imported to go back.
+
+### Faster
+- **The WebUI opens instantly.** It shows the last known state at once and refreshes in the background, instead of waiting for the package scan on every start.
+- The module-page status line is updated in the background when the WebUI opens, not before it.
