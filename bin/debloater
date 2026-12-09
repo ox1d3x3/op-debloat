@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.3.2"
+VER="1.3.3"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -1175,8 +1175,19 @@ status_line() {
     else a=" | Gemini key: ⛔ not default assistant"; fi
   fi
   pl() { [ "$1" = 1 ] && echo "1 app" || echo "$1 apps"; }
+  # No Sleep: running / selected. At bedtime only Aggressive apps are meant to run.
+  if [ "${ns_apps:-0}" = 0 ]; then nsl="0 apps"
+  elif [ "$ns_on" != 1 ]; then nsl="$(pl "$ns_apps") (off)"
+  else
+    case "$ns_phase" in
+      bedtime) nsl="${ns_running:-0}/$ns_apps running (bedtime, ${ns_agg:-0} kept 24/7)" ;;
+      lowbat)  nsl="${ns_running:-0}/$ns_apps running (low battery, ${ns_agg:-0} kept 24/7)" ;;
+      *) if [ "${ns_running:-0}" -ge "$ns_apps" ]; then nsl="✅ $ns_running/$ns_apps running"
+         else nsl="⛔ ${ns_running:-0}/$ns_apps running"; fi ;;
+    esac
+  fi
   printf 'System Watcher: %s | System optimised: %s | GMS restrictions: %s | Debloated: %s | No Sleep: %s%s' \
-    "$w" "$o" "$g" "$(pl "$d")" "$(pl "${ns_apps:-0}")" "$a"
+    "$w" "$o" "$g" "$(pl "$d")" "$nsl" "$a"
 }
 
 # root manager helper that supports a live description (KernelSU family / APatch)

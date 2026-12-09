@@ -66,7 +66,7 @@
 The root manager's module page shows a live status line instead of a description:
 
 ```text
-System Watcher: ✅ | System optimised: ✅ | GMS restrictions: ✅ removed | Debloated: 29 apps | No Sleep: 3 apps
+System Watcher: ✅ | System optimised: ✅ | GMS restrictions: ✅ removed | Debloated: 29 apps | No Sleep: ✅ 3/3 running
 ```
 
 It updates at boot, after every change and every few minutes. On KernelSU-based managers and APatch it uses the manager's live-description setting; on Magisk it rewrites `module.prop`. The same checks are on the Home tab of the WebUI.
