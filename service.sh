@@ -84,6 +84,9 @@ sh "$ENG" autodex start >/dev/null 2>&1
 [ -s "$BASE/trial.tsv" ] && sh "$ENG" trial-check >/dev/null 2>&1
 grep -q '^google_defaults=1' "$BASE/config" 2>/dev/null && sh "$ENG" defaults reapply >/dev/null 2>&1
 
+# --- battery logger (charge and discharge sessions, daily health snapshot) ---
+sh "$MODDIR/bin/battery" start >/dev/null 2>&1
+
 # --- module page status line ---
 sh "$ENG" desc >/dev/null 2>&1
 exit 0

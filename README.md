@@ -29,6 +29,7 @@
   - **COS CN:** *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem*, *Google Extras*.
   - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
   - Plus your own profiles saved from any selection.
+- **Battery tab.** Fuel-gauge health (state of health, cycles, real capacity, age, genuine check), live current/power/temperature, a daily wear trend with an 80% forecast, battery life measured from your own use (screen-on and screen-off drain), a logged charge history with measured capacity, a charging-habits score, and battery use per app.
 - **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
 - **Catalog updates.** The app lists can be updated from GitHub in the WebUI (checked once a day), without a module update.
 - **Keep accessibility services on.** The watcher turns chosen accessibility services back on when ColorOS switches them off.
@@ -126,6 +127,7 @@ debloater dexopt                optimise (recompile) all apps, like the overnigh
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
 debloater setup-export          export the full setup (settings, DNS, removed, No Sleep, profiles)
 debloater setup-import FILE     import a setup (--only settings,dns,profiles,nosleep,removed)
+debloater battery report        battery health, history and live readings (also: now, apps, clear)
 debloater trial 3 pkg1 pkg2     try before removing: disable now, uninstall after 3 days
 debloater defaults on           Google Phone and Messages as default apps
 debloater ai req                Google apps the AI features need, and their state
