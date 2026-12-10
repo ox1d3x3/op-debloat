@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1340" />
+  <link rel="stylesheet" href="style.css?v=1400" />
 </head>
 <body>
   <div class="app" id="app">
@@ -259,6 +259,66 @@
       </section>
 
       <!-- TOOLS -->
+      <section class="view" data-view="battery" hidden>
+        <div class="card bat-hero" id="batHero">
+          <div class="bat-ring"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="52"/><circle class="val" id="batRing" cx="60" cy="60" r="52"/></svg>
+            <div class="bat-ring-t"><b id="batHealth">–</b><small>health</small></div></div>
+          <div class="bat-hero-r" id="batHeroR"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Now <span class="muted" id="batNowSt"></span></div>
+          <div class="costgrid" id="batNow"></div>
+          <div id="batNowRows" class="kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Battery health</div>
+          <p class="muted">Read from the battery's own fuel gauge. Nothing here is estimated.</p>
+          <div id="batGauge" class="kv"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Wear trend</div>
+          <div id="batTrend"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Battery life</div>
+          <p class="muted">Measured from your own discharges since the logger started (screen-on and screen-off drain separated).</p>
+          <div id="batDrain"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Charging</div>
+          <div id="batCharge"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Charging habits</div>
+          <div id="batHabits"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Battery use by app</div>
+          <p class="muted">Android's own estimate since the last full charge.</p>
+          <div id="batApps"></div>
+          <div class="btnrow"><button class="btn primary" id="btnBatApps">Show battery use by app</button></div>
+        </div>
+
+        <details class="card how" id="batOemCard" hidden>
+          <summary class="card-title">Charger driver log</summary>
+          <div id="batOem" class="kv"></div>
+        </details>
+
+        <div class="card">
+          <div class="card-title">Logger</div>
+          <label class="setting"><span><b>Log charging and battery life</b><small>Records each charge and each discharge (with screen-on and screen-off time) and a daily health snapshot. Reads a few battery files every 2 minutes only while the phone is awake; it costs nothing in deep sleep.</small></span>
+            <span class="switch"><input type="checkbox" id="batLog" /><i></i></span></label>
+          <div class="btnrow"><button class="btn" id="btnBatClear">Clear history</button></div>
+        </div>
+      </section>
+
       <section class="view" data-view="tools" hidden>
         <div class="card">
           <div class="card-title">Removal method</div>
@@ -363,6 +423,7 @@
       <button data-tab="apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Apps</span></button>
       <button data-tab="profiles"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span>Profiles</span></button>
       <button data-tab="nosleep"><svg viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/><path d="M15 3h4l-4 5h4"/></svg><span>No Sleep</span></button>
+      <button data-tab="battery"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2.5"/><path d="M22 10.5v3"/><path d="M11.5 9 9 12.5h3.5L10 15"/></svg><span>Battery</span></button>
       <button data-tab="backup"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg><span>Backup</span></button>
       <button data-tab="tools"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.4-6.4-1.4 1.4M7 17l-1.4 1.4m12.8 0L17 17M7 7 5.6 5.6"/></svg><span>Tools</span></button>
     </nav>
@@ -380,6 +441,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1340"></script>
+  <script type="module" src="app.js?v=1400"></script>
 </body>
 </html>

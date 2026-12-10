@@ -97,7 +97,7 @@ jobs:
           [ "$(wc -c < update-changelog.md)" -le 4000 ] || fail "update-changelog.md is too long for the update dialog (max 4000 bytes)"
 
           # scripts parse
-          for f in bin/debloater bin/nosleep bin/gmsfix customize.sh service.sh post-fs-data.sh uninstall.sh action.sh system/bin/debloater; do
+          for f in bin/debloater bin/nosleep bin/gmsfix bin/battery customize.sh service.sh post-fs-data.sh uninstall.sh action.sh system/bin/debloater; do
             sh -n "$f" || fail "syntax error in $f"
           done
           node --check webroot/app.js || fail "syntax error in webroot/app.js"
@@ -120,7 +120,7 @@ jobs:
         if: steps.v.outputs.exists == 'false'
         run: |
           set -e
-          chmod 0755 bin/debloater bin/nosleep bin/gmsfix system/bin/debloater customize.sh service.sh post-fs-data.sh \
+          chmod 0755 bin/debloater bin/nosleep bin/gmsfix bin/battery system/bin/debloater customize.sh service.sh post-fs-data.sh \
             uninstall.sh action.sh META-INF/com/google/android/update-binary
           zip -qr -X "${{ steps.v.outputs.zip }}" META-INF bin data system webroot \
             module.prop customize.sh service.sh post-fs-data.sh uninstall.sh action.sh

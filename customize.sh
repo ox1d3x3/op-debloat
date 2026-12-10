@@ -48,6 +48,7 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 set_perm "$MODPATH/bin/debloater" 0 0 0755
 set_perm "$MODPATH/bin/nosleep" 0 0 0755
 set_perm "$MODPATH/bin/gmsfix" 0 0 0755
+set_perm "$MODPATH/bin/battery" 0 0 0755
 set_perm "$MODPATH/system/bin/debloater" 0 0 0755
 for s in service.sh post-fs-data.sh uninstall.sh action.sh; do
   [ -f "$MODPATH/$s" ] && set_perm "$MODPATH/$s" 0 0 0755

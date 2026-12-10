@@ -1,18 +1,14 @@
-## v1.3.4 - Try before removing, Google default apps
+## v1.4.0 - Battery
 
-### New
-- **Try before removing.** In the Remove dialog, tap **Try first** and pick 1, 3 or 7 days.
-  - The apps are only disabled for now.
-  - When the trial ends they're uninstalled for user 0 automatically, and a notification says so.
-  - An **On trial** card on the Home tab shows each app with its time left, plus **Restore** and **Remove now** buttons.
-  - Apps restored during the trial simply leave the list.
-  - Trials are checked at boot, when the WebUI opens and hourly by the watcher.
-  - Terminal: `debloater trial 3 pkg...`, `trial-list`, `trial-end pkg`.
-- **Google Phone and Messages as default apps** (Tools > China ROM tools).
-  - Sets Google Phone as the phone app and Google Messages as the SMS app, and puts them back at boot if ColorOS switches.
-  - Your previous apps are recorded and restored when turned off or when the module is removed.
-  - Shows whether each app is installed, with Install / Restore buttons.
-  - Terminal: `debloater defaults on|off`.
-
-### Fixed
-- A count in the No Sleep status could print an extra "0", which showed as a harmless error in the log.
+### New: Battery tab
+- **Health at a glance:** a health ring with state of health from the fuel gauge, charge cycles, real capacity (Qmax) as a share of design, battery age and a genuine-battery check.
+- **Now:** live current, power, voltage and temperature, refreshed every 3 seconds while the tab is open. Also input type, charge type, adapter power, and Android's time-to-full or time-to-empty.
+- **Battery health details:** design, full-charge and chemical capacity, charge left, gauge % against shown %, deep discharges, gauge status, cell type, made and first-used dates. Everything is read from the OPLUS fuel gauge; values the phone doesn't expose are left out.
+- **Wear trend:** a daily health snapshot drawn as a chart, with cycles since tracking began, wear per 100 cycles, and a forecast of when the battery reaches 80%.
+- **Battery life:** measured from your own discharges, with screen-on and screen-off drain kept separate. Shows %/h and mA, screen-on time per full charge, how long a full charge lasts with your use, the current discharge and recent sessions.
+- **Charging:** every charge logged with start and end %, mAh added, time, peak temperature and input. Also capacity measured from charge added against percent gained, the hottest charge and the highest current.
+- **Charging habits:** a 0–100 score with tips. It weighs charges to 95%+, hot charges, deep discharges and long overnight charges.
+- **Battery use by app:** Android's own estimate since the last full charge, with time on battery, screen-on time, deep sleep share and mAh per app.
+- **Charger driver log:** the raw fields from the OPLUS charger driver.
+- **Logger:** reads a few battery files every 2 minutes, only while the phone is awake (every minute while charging). It costs nothing in deep sleep. On by default, can be switched off, and history can be cleared.
+- Terminal: `debloater battery report | now | apps | clear`.

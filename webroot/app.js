@@ -1,7 +1,7 @@
 // OP Debloater WebUI v1.0.0 — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.3.4";
+const VERSION = "1.4.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -267,7 +267,7 @@ async function loadLabels() {
 
 // ------------------------------------------------------------------ navigation
 function go(view) {
-  if (!["home", "apps", "profiles", "nosleep", "backup", "tools"].includes(view)) view = "home";
+  if (!["home", "apps", "profiles", "nosleep", "battery", "backup", "tools"].includes(view)) view = "home";
   S.view = view;
   for (const v of $$(".view")) v.hidden = v.dataset.view !== view;
   for (const b of $$(".tabbar button")) b.classList.toggle("on", b.dataset.tab === view);
@@ -277,6 +277,8 @@ function go(view) {
   if (view === "profiles") renderProfiles();
   if (view === "nosleep") { renderNoSleep(); nsRefresh(); }
   nsPoll(view === "nosleep");
+  if (view === "battery") batLoad();
+  batPoll(view === "battery");
   updateSelBar();
   window.scrollTo({ top: 0 });
 }
@@ -920,6 +922,253 @@ function renderCost() {
     </div>`;
 }
 
+
+// ------------------------------------------------------------------ battery
+const bnum = (v) => (v === undefined || v === null || v === "" || isNaN(Number(v)) ? null : Number(v));
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+const fmtAt = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const kv = (k, v, tone = "") => (v === null || v === undefined || v === "" ? "" : `<div><span>${esc(k)}</span><b class="${tone}">${esc(String(v))}</b></div>`);
+const tile = (v, l, tone = "") => `<div><b class="${tone}">${esc(String(v))}</b><small>${esc(l)}</small></div>`;
+const toneT = (c) => (c >= 45 ? "t-bad" : c >= 40 ? "t-warn" : "t-ok");
+function batAge(d) {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(d || ""); if (!m) return "";
+  const n = new Date(); const t = (n.getFullYear() - +m[1]) * 12 + (n.getMonth() + 1 - +m[2]);
+  if (t < 0) return "";
+  return t >= 12 ? `${Math.floor(t / 12)}y ${t % 12}m` : `${t} month${t === 1 ? "" : "s"}`;
+}
+
+async function batLoad() {
+  const r = await eng(["battery", "report"]);
+  const B = { g: {}, n: {}, C: [], X: [], D: [], L: [], k: {} };
+  for (const l of (r.stdout || "").split("\n")) {
+    if (l.startsWith("C|")) B.C.push(l.split("|").slice(1).map(Number).map((x, i, a) => (i === 8 ? l.split("|")[9] : x)));
+    else if (l.startsWith("X|")) B.X.push(l.split("|").slice(1).map(Number));
+    else if (l.startsWith("D|")) { const [, d, c, soh, q, f] = l.split("|"); B.D.push({ d, c: bnum(c), soh: bnum(soh), q: bnum(q), f: bnum(f) }); }
+    else if (l.startsWith("L|")) { const [, k, v] = l.split("|"); B.L.push([k, v]); }
+    else {
+      const i = l.indexOf("="); if (i < 1) continue;
+      const k = l.slice(0, i), v = l.slice(i + 1).trim();
+      if (k.startsWith("g_")) B.g[k.slice(2)] = v; else if (k.startsWith("n_")) B.n[k.slice(2)] = v; else B.k[k] = v;
+    }
+  }
+  S.bat = B;
+  renderBattery();
+}
+async function batNow() {
+  if (!S.bat) return;
+  const r = await eng(["battery", "now"]);
+  const n = {};
+  for (const l of (r.stdout || "").split("\n")) { const i = l.indexOf("="); if (i > 0) n[l.slice(2, i)] = l.slice(i + 1).trim(); }
+  if (Object.keys(n).length) { S.bat.n = n; renderBatNow(); }
+}
+function batPoll(on) {
+  clearInterval(batPoll._t);
+  if (on) batPoll._t = setInterval(() => { if (!document.hidden && $("#modal").hidden) batNow(); }, 3000);
+}
+
+function renderBattery() {
+  const B = S.bat; if (!B) return;
+  const g = B.g, design = bnum(g.design), fcc = bnum(g.fcc), qmax = bnum(g.qmax), soh = bnum(g.soh), cyc = bnum(g.cycles);
+  const real = qmax || fcc;
+  const health = soh ?? (real && design ? Math.min(100, Math.round((real * 100) / design)) : null);
+  const ring = $("#batRing");
+  ring.style.strokeDashoffset = health === null ? 326.7 : 326.7 * (1 - Math.min(100, health) / 100);
+  ring.setAttribute("class", "val " + (health === null ? "" : health >= 85 ? "" : health >= 75 ? "warn" : "bad"));
+  $("#batHealth").textContent = health === null ? "–" : health + "%";
+  $("#batHeroR").innerHTML = [
+    cyc !== null ? `<div><span>Charge cycles</span><b>${cyc}</b></div>` : "",
+    real && design ? `<div><span>Real capacity</span><b>${real} mAh</b></div><div><span></span><small class="muted">${Math.round((real * 1000) / design) / 10}% of ${design} mAh${qmax ? " (Qmax)" : ""}</small></div>` : "",
+    batAge(g.manu) ? `<div><span>Battery age</span><b>${batAge(g.manu)}</b></div>` : "",
+    g.auth === "1" ? `<div><span>Genuine</span><b class="t-ok">✅ Yes</b></div>` : g.auth === "0" ? `<div><span>Genuine</span><b>⛔ Not authenticated</b></div>` : "",
+  ].join("") || `<div class="muted">This phone's battery driver doesn't expose health data.</div>`;
+
+  // gauge details
+  const pct = (a) => (a && design ? ` (${Math.round((a * 1000) / design) / 10}%)` : "");
+  const chem = /sic|sili/i.test(g.type || "") ? `Silicon-carbon (${g.type})` : g.type;
+  $("#batGauge").innerHTML = [
+    kv("Health (state of health)", soh !== null ? soh + "%" : "", soh === null ? "" : soh >= 85 ? "t-ok" : soh >= 75 ? "t-warn" : "t-bad"),
+    kv("Design capacity", design ? design + " mAh" : ""),
+    kv("Full-charge capacity", fcc ? fcc + " mAh" + pct(fcc) : ""),
+    kv("Chemical max (Qmax)", qmax ? qmax + " mAh" + pct(qmax) : ""),
+    kv("Charge left now", bnum(B.n.rm) !== null ? B.n.rm + " mAh" : ""),
+    kv("Gauge % / shown %", g.gsoc ? `${g.gsoc}% / ${B.n.soc}%` : ""),
+    kv("Charge cycles", cyc),
+    kv("Deep discharges", g.deep, bnum(g.deep) > 30 ? "t-warn" : ""),
+    kv("Gauge status", g.health, g.health === "Good" ? "t-ok" : g.health ? "t-warn" : ""),
+    kv("Cell type", chem || g.tech),
+    kv("Made", g.manu ? `${g.manu}${batAge(g.manu) ? " · " + batAge(g.manu) + " ago" : ""}` : ""),
+    kv("First used", /^19/.test(g.first || "") ? "" : g.first),
+  ].join("") || `<div class="muted">No fuel-gauge data on this phone.</div>`;
+  const oem = B.L;
+  $("#batOemCard").hidden = !oem.length;
+  $("#batOem").innerHTML = oem.map(([k, v]) => kv(k, v)).join("");
+
+  renderBatNow();
+  renderBatTrend(design);
+  renderBatDrain(design);
+  renderBatCharge(design);
+  renderBatHabits();
+  $("#batLog").checked = B.k.log_on !== "0";
+}
+
+function renderBatNow() {
+  const n = S.bat.n, st = n.status || "Unknown";
+  const ma = bnum(n.ma), mv = bnum(n.mv), t = bnum(n.t10);
+  const chg = st === "Charging" || st === "Full";
+  $("#batNowSt").textContent = `· ${st}${n.soc ? " · " + n.soc + "%" : ""}`;
+  const w = ma !== null && mv !== null ? (Math.abs(ma) * mv) / 1e6 : null;
+  $("#batNow").innerHTML = [
+    ma !== null ? tile(`${Math.abs(ma)} mA`, chg ? "into the battery" : "drawn") : "",
+    w !== null ? tile(`${w.toFixed(w < 10 ? 2 : 1)} W`, "power") : "",
+    mv !== null ? tile(`${(mv / 1000).toFixed(3)} V`, "voltage") : "",
+    t !== null ? tile(`${(t / 10).toFixed(1)}°C`, "battery temp", toneT(t / 10)) : "",
+  ].join("");
+  const ttf = bnum(n.ttf), tte = bnum(n.tte), ap = bnum(n.adapter);
+  $("#batNowRows").innerHTML = chg
+    ? [kv("Input", n.plug), kv("Charge type", n.ctype), kv("Time to full (Android estimate)", ttf > 0 ? fmtDur(ttf) : ""), kv("Adapter power", ap > 0 ? Math.round(ap / 1000) + " W" : "")].join("")
+    : kv("Time to empty (Android estimate)", tte > 0 ? fmtDur(tte) : "");
+}
+
+function renderBatTrend(design) {
+  const D = S.bat.D.filter((x) => x.q || x.soh);
+  const box = $("#batTrend");
+  if (D.length < 2) { box.innerHTML = `<p class="muted">A health snapshot is saved once a day. The trend and a wear forecast appear here after a few days.</p>`; return; }
+  const useQ = D.every((x) => x.q) && design;
+  const val = (x) => (useQ ? (x.q * 100) / design : x.soh);
+  const day = (x) => Date.parse(x.d) / 864e5;
+  const pts = D.map((x) => [day(x), val(x)]);
+  const x0 = pts[0][0], x1 = pts[pts.length - 1][0] || x0 + 1;
+  const ys = pts.map((p) => p[1]); let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (hi - lo < 2) { lo -= 1; hi += 1; }
+  const W = 320, H = 110, P = 18;
+  const sx = (x) => P + ((x - x0) / Math.max(1, x1 - x0)) * (W - P - 6), sy = (y) => 8 + (1 - (y - lo) / (hi - lo)) * (H - 26);
+  const line = pts.map((p) => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ");
+  const area = `${sx(x0)},${H - 18} ${line} ${sx(x1)},${H - 18}`;
+  // least-squares slope (per day)
+  const n = pts.length, mx = pts.reduce((a, p) => a + p[0], 0) / n, my = ys.reduce((a, y) => a + y, 0) / n;
+  const sxx = pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0), sxy = pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0);
+  const slope = sxx ? sxy / sxx : 0;
+  const span = x1 - x0, last = ys[ys.length - 1];
+  const first = D[0], lastD = D[D.length - 1];
+  const dc = first.c !== null && lastD.c !== null ? lastD.c - first.c : null;
+  let forecast = "Not enough data yet (needs two weeks of snapshots).";
+  if (span >= 14) {
+    if (slope >= -0.0005) forecast = "No measurable wear so far.";
+    else {
+      const days = (last - 80) / -slope;
+      forecast = last <= 80 ? "Below 80% already." : `About ${days > 730 ? Math.round(days / 365) + " years" : Math.round(days / 30) + " months"} until 80% at this rate.`;
+    }
+  }
+  const per100 = dc && dc >= 20 ? ((ys[ys.length - 1] - ys[0]) / dc) * 100 : null;
+  box.innerHTML = `<svg class="bat-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line class="g" x1="${P}" y1="${H - 18}" x2="${W}" y2="${H - 18}"/>
+      <polygon class="ar" points="${area}"/><polyline class="ln" points="${line}"/>
+      <text x="${P}" y="${H - 4}">${esc(first.d)}</text><text x="${W - 4}" y="${H - 4}" text-anchor="end">${esc(lastD.d)}</text>
+      <text x="2" y="12">${hi.toFixed(1)}%</text><text x="2" y="${H - 22}">${lo.toFixed(1)}%</text></svg>
+    <div class="kv">
+      ${kv(useQ ? "Real capacity (Qmax) now" : "Health now", last.toFixed(1) + "%")}
+      ${kv("Tracked since", first.d)}
+      ${kv("Cycles since then", dc)}
+      ${kv("Change", (last - ys[0] >= 0 ? "+" : "") + (last - ys[0]).toFixed(1) + " points")}
+      ${per100 !== null ? kv("Wear per 100 cycles", per100.toFixed(2) + " points") : ""}
+      ${kv("Forecast", forecast)}
+    </div>`;
+}
+
+function renderBatDrain(design) {
+  const B = S.bat, box = $("#batDrain");
+  const rows = B.X.slice(-20);
+  const cur = (B.k.d_cur || "").split(" ").map(Number);
+  let on = 0, off = 0, ond = 0, offd = 0;
+  for (const x of rows) { on += x[4]; off += x[5]; ond += x[6]; offd += x[7]; }
+  if (cur.length >= 9) { on += cur[5]; off += cur[6]; ond += cur[7]; offd += cur[8]; }
+  if (on + off < 1800) { box.innerHTML = `<p class="muted">${B.k.log_on === "0" ? "Turn on the logger below to measure battery life." : "Collecting data: the first figures appear after the phone has been off the charger for a while."}</p>`; return; }
+  const rOn = on > 600 && ond > 0 ? (ond / on) * 3600 : null, rOff = off > 600 ? (offd / off) * 3600 : null;
+  const rAll = ((ond + offd) / (on + off)) * 3600;
+  const mah = (r) => (design && r !== null ? ` · ~${Math.round((r * design) / 100)} mA` : "");
+  box.innerHTML = `<div class="costgrid">
+      ${tile(rOn !== null ? rOn.toFixed(1) + " %/h" : "–", "screen on" + mah(rOn))}
+      ${tile(rOff !== null ? rOff.toFixed(2) + " %/h" : "–", "screen off" + mah(rOff))}
+      ${tile(rOn ? fmtDur((100 / rOn) * 3600) : "–", "screen-on time per full charge")}
+      ${tile(rAll ? fmtDur((100 / rAll) * 3600) : "–", "full charge lasts (your mix)")}
+    </div>
+    ${cur.length >= 9 ? `<div class="kv">${kv("Since unplugged", `${cur[1]}% → ${cur[3]}% · ${fmtDur(cur[2] - cur[0])} · screen on ${fmtDur(cur[5])}`)}</div>` : ""}
+    <div class="sess">${rows.slice(-6).reverse().map((x) => `<div><span>${x[2]}% → ${x[3]}%<small>${fmtAt(x[0])} · ${fmtDur(x[1] - x[0])}</small></span>
+      <span style="text-align:right">on ${fmtDur(x[4])} · ${x[6]}%<small>off ${fmtDur(x[5])} · ${x[7]}%</small></span></div>`).join("")}</div>`;
+}
+
+function renderBatCharge(design) {
+  const B = S.bat, box = $("#batCharge"), C = B.C;
+  const cur = (B.k.c_cur || "").split(" ");
+  const curTxt = cur.length >= 10 ? kv("Charging now", `${cur[1]}% → ${cur[9]}% · ${fmtDur(Number(cur[8]) - Number(cur[0]))} · peak ${(Number(cur[3]) / 10).toFixed(1)}°C`) : "";
+  if (!C.length) { box.innerHTML = `<p class="muted">No charges logged yet. Every charge from now on is recorded: start and end %, mAh added, time, peak temperature and input.</p>${curTxt ? `<div class="kv">${curTxt}</div>` : ""}`; return; }
+  const big = C.filter((c) => c[3] - c[2] >= 30 && c[4] > 0);
+  const meas = big.length ? Math.round(big.reduce((a, c) => a + (c[4] * 100) / (c[3] - c[2]), 0) / big.length) : null;
+  const hot = Math.max(...C.map((c) => c[5]));
+  const fast = Math.max(...C.map((c) => c[6]));
+  box.innerHTML = `<div class="costgrid">
+      ${tile(C.length, "charges logged")}
+      ${tile(meas ? `~${meas} mAh` : "–", meas ? `measured from ${big.length} charge${big.length === 1 ? "" : "s"}${design ? " · " + Math.round((meas * 100) / design) + "%" : ""}` : "measured capacity (needs a 30%+ charge)")}
+      ${tile(hot.toFixed(1) + "°C", "hottest charge", toneT(hot))}
+      ${tile(fast ? (fast / 1000).toFixed(1) + " A" : "–", "highest current")}
+    </div>
+    ${curTxt ? `<div class="kv">${curTxt}</div>` : ""}
+    <div class="sess">${C.slice(-8).reverse().map((c) => `<div><span>${c[2]}% → ${c[3]}% · +${c[4]} mAh<small>${fmtAt(c[0])} · ${esc(c[8] || "")}</small></span>
+      <span style="text-align:right">${fmtDur(c[1] - c[0])}<small class="${toneT(c[5])}">${c[5]}°C peak</small></span></div>`).join("")}</div>`;
+}
+
+function renderBatHabits() {
+  const C = S.bat.C, box = $("#batHabits");
+  if (C.length < 3) { box.innerHTML = `<p class="muted">A score and tips appear after three logged charges.</p>`; return; }
+  const n = C.length, share = (f) => C.filter(f).length / n;
+  const full = share((c) => c[3] >= 95), hot = share((c) => c[5] >= 40), deep = share((c) => c[2] <= 10);
+  const night = share((c) => c[3] >= 99 && c[1] - c[0] > 6 * 3600);
+  const pen = 20 * full + 25 * hot + 15 * deep + 10 * night + (bnum(S.bat.g.deep) > 30 ? 5 : 0);
+  const score = Math.max(0, Math.round(100 - pen));
+  const tips = [];
+  if (full > 0.5) tips.push(`${Math.round(full * 100)}% of charges go to 95% or more. Stopping around 80–90% (ColorOS battery protection or smart charging) slows wear the most.`);
+  if (hot > 0.2) tips.push(`${Math.round(hot * 100)}% of charges reach 40°C or more. Avoid gaming, navigation or a thick case while charging.`);
+  if (deep > 0.2) tips.push(`${Math.round(deep * 100)}% of charges start at 10% or less. Plugging in a bit earlier is gentler on the cell.`);
+  if (night > 0.3) tips.push("Long overnight charges keep the battery at 100% for hours. Turn on optimised or smart charging.");
+  if (!tips.length) tips.push("Nothing to improve. Your charging habits are easy on the battery.");
+  box.innerHTML = `<div class="score"><b class="${score >= 80 ? "t-ok" : score >= 60 ? "t-warn" : "t-bad"}">${score}</b><span class="muted">/ 100 · ${score >= 80 ? "good" : score >= 60 ? "okay" : "hard on the battery"} · from ${n} charges</span></div>
+    <ul class="tips">${tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`;
+}
+
+async function batApps() {
+  const btn = $("#btnBatApps"); btn.disabled = true; btn.textContent = "Reading…";
+  const r = await eng(["battery", "apps"]);
+  btn.disabled = false; btn.textContent = "Refresh";
+  const A = [], G = {};
+  for (const l of (r.stdout || "").split("\n")) {
+    const p = l.split("|");
+    if (p[0] === "A") A.push({ uid: p[1], pkg: p[2], mah: Number(p[3]), fg: p[4], bg: p[5] });
+    else if (p[0] === "G") G[p[1]] = p.slice(2).join("|");
+  }
+  if (!A.length) { $("#batApps").innerHTML = `<p class="muted">${esc((r.stdout || "").replace(/^E\s*/, "").trim() || "No data from Android yet.")}</p>`; return; }
+  const drain = Number((/Computed drain: ([\d.]+)/.exec(G.capacity || "") || [])[1]) || A.reduce((a, x) => a + x.mah, 0);
+  const top = A[0].mah;
+  const tb = /realtime, (.+?) \(([\d.]+)%\) uptime/.exec(G.on_battery || "");
+  const onb = /Time on battery: (.+?) \(/.exec(G.on_battery || "");
+  const so = /Screen on: (.+?) \(/.exec(G.screen_on || "");
+  const clean = (t) => (t || "").replace(/ \d+ms/, "").replace(/(\d+m) \d+s/, "$1");
+  const name = (a) => (a.pkg === "android" ? "Android system" : a.pkg === "root" ? "Root processes" : a.pkg ? nsLabel(a.pkg) : `UID ${a.uid}`);
+  $("#batApps").innerHTML = `
+    <div class="costgrid">
+      ${tile(clean(onb && onb[1]) || "–", "on battery")}
+      ${tile(clean(so && so[1]) || "–", "screen on")}
+      ${tile(tb ? (100 - Number(tb[2])).toFixed(0) + "%" : "–", "deep sleep (screen off and idle)", tb && 100 - Number(tb[2]) >= 70 ? "t-ok" : "t-warn")}
+      ${tile(drain ? Math.round(drain) + " mAh" : "–", "used (Android estimate)")}
+    </div>
+    ${A.slice(0, 15).map((a) => `<div class="approw"><span>${esc(name(a))}${a.bg && Number(a.bg) > a.mah * 0.4 ? ' <small>· mostly in background</small>' : ""}</span>
+      <span>${a.mah.toFixed(a.mah < 10 ? 1 : 0)} mAh <small>${drain ? ((a.mah * 100) / drain).toFixed(1) + "%" : ""}</small></span>
+      <div class="bar"><i style="width:${Math.max(2, (a.mah * 100) / top)}%"></i></div></div>`).join("")}`;
+}
+
 // ------------------------------------------------------------------ full setup backup
 const SETUP_LABELS = {
   mode: "Removal method", rom: "Catalog", reapply_boot: "Re-apply on boot", bootguard: "Boot-loop guard",
@@ -1241,6 +1490,18 @@ function wire() {
     if (!S.selected.size) return toast("Select apps in the Apps tab first");
     showExportResult(await eng(["export", "--label", "selection", ...S.selected]));
   };
+  $("#btnBatApps").onclick = batApps;
+  $("#batLog").onchange = async (e) => {
+    const r = await eng(["config", "set", "batt_log", e.target.checked ? "1" : "0"]);
+    if (!r.stdout.includes("OK")) { e.target.checked = !e.target.checked; return toast("Could not change setting"); }
+    toast(e.target.checked ? "Battery logger on" : "Battery logger off");
+    batLoad();
+  };
+  $("#btnBatClear").onclick = () => modal({
+    title: "Clear battery history",
+    body: "<p>Deletes the logged charges, discharges and daily health snapshots. The fuel-gauge readings aren't affected.</p>",
+    buttons: [{ label: "Cancel" }, { label: "Clear", cls: "danger", onClick: async () => { await eng(["battery", "clear"]); toast("Battery history cleared"); batLoad(); } }],
+  });
   $("#btnCatCheck").onclick = () => checkCatalog(true);
   $("#btnCatReset").onclick = async () => {
     const r = await eng(["catalog-reset"]);
