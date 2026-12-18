@@ -13,6 +13,7 @@ com.coloros.bootreg|safe|Ads & Analytics|min,rec,max|Boot Registration|First-boo
 com.oplus.logkit|safe|Ads & Analytics|min,rec,max|Log Kit|Diagnostic log collection tool
 com.oplus.olc|safe|Ads & Analytics|rec,max|Log Collector|Background log and crash collection
 com.oplus.onetrace|safe|Ads & Analytics|rec,max|OneTrace|Performance trace collection
+com.oplus.lfeh|safe|Ads & Analytics|rec,max|OplusLFEHer|OEM logging service
 com.android.traceur|safe|Ads & Analytics|rec,max|System Tracing|Developer tracing tool
 com.google.android.feedback|safe|Ads & Analytics|min,rec,max,gapps|Google Feedback|Crash / feedback reporter
 com.google.mainline.telemetry|safe|Ads & Analytics|rec,max|Mainline Telemetry|Google module telemetry stub
@@ -43,6 +44,7 @@ com.microsoft.deviceintegrationservice|caution|Partner Bloat|max|Microsoft Devic
 com.microsoftsdk.crossdeviceservicebroker|caution|Partner Bloat|max|Cross Device Service|Phone Link broker
 com.mediatek.omacp|safe|Partner Bloat|rec,max|OMA Client Provisioning|MediaTek carrier provisioning stub (unused on Snapdragon)
 com.android.email.partnerprovider|safe|Partner Bloat|rec,max|Email Partner Provider|Partner email account presets
+com.nearme.instant.platform|safe|Partner Bloat|rec,max|Quick Apps|Instant-app platform that pushes mini-apps and promos
 
 # ---------------- OnePlus / OPLUS apps ----------------
 com.oplus.contentportal|safe|Store & Promotions|rec,max|Content Portal|Recommended content hub
@@ -73,6 +75,9 @@ com.oplus.consumerIRApp|safe|Tools|max|IR Remote|Infrared remote control
 net.oneplus.widget|caution|Tools|max|OnePlus Widgets|Stock widgets (clock, weather...)
 com.oneplus.backuprestore|caution|Tools|max|Backup & Restore|OnePlus local backup
 com.android.devicediagnostics|safe|Tools|max|Device Diagnostics|Hardware self-test
+com.oplus.engineercamera|safe|Tools|max|Engineer Camera|Factory camera test tool
+com.oplus.engineernetwork|safe|Tools|max|Engineer Network|Factory network test tool
+com.google.android.accessibility.switchaccess|caution|Tools|max|Switch Access|Accessibility input for switch devices
 com.oplus.games|caution|Gaming|max|Games / Game Assistant|Game toolbox and game mode tweaks
 com.heytap.accessory|caution|Ecosystem|max|Accessories|Needed for some earbud / watch pairing
 com.heytap.mydevices|caution|Ecosystem|max|My Devices|Connected-device hub
@@ -105,6 +110,8 @@ com.oplus.obrain|caution|AI|ai|OBrain|On-device AI model service
 com.oplus.matrix|caution|AI|ai|Matrix|AI service component
 com.aiunit.aon|caution|AI|ai|AI Always-On|Attention / gesture detection for AI features
 com.oplus.voice.crs|caution|AI|ai|Voice CRS|Voice recognition service
+com.oplus.aicall|safe|AI|ai,max|AI Call|AI call assistant / translation
+com.coloros.accessibilityassistant|caution|AI|ai|AI VoiceScribe|Call / voice transcription assistant (ColorOS 17)
 com.google.android.apps.bard|safe|AI|ai,gapps|Gemini|Gemini assistant app
 com.google.android.apps.googleassistant|safe|AI|ai,gapps|Assistant|Assistant shortcut app
 com.android.hotwordenrollment.okgoogle|safe|AI|ai,max|Ok Google Enrollment|Hotword voice-match setup
@@ -163,6 +170,7 @@ com.android.egg|safe|System Extras|rec,max|Android Easter Egg|Version easter egg
 com.android.bookmarkprovider|safe|System Extras|rec,max|Bookmark Provider|Unused bookmark provider
 com.android.dreams.basic|safe|System Extras|max|Basic Daydreams|Screensaver
 com.android.bips|safe|System Extras|max|Default Print Service|Built-in printing
+com.android.wallpaperbackup|safe|System Extras|max|Wallpaper Backup|Backs up and restores wallpaper metadata
 com.android.virtualization.terminal|safe|System Extras|max|Linux Terminal|Android Linux VM terminal
 com.android.printspooler|caution|System Extras|-|Print Spooler|All printing stops working
 com.android.wallpaper.livepicker|caution|System Extras|-|Live Wallpaper Picker|Live wallpapers can't be set
