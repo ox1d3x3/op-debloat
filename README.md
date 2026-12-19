@@ -4,6 +4,8 @@
 
 <h1 align="center">OP Debloater</h1>
 
+<h1 align="center">If This module is useful to you, a ⭐ helps others find it.</h1>
+
 <p align="center">
   Systemless debloater for <b>OnePlus / OPPO / realme</b> on <b>ColorOS & OxygenOS 15 – 17</b> (CN + Global).<br/>
   <sub>Pick apps, apply profiles, export/import lists, undo anything, and keep important apps awake with No Sleep.</sub>
