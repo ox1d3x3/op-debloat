@@ -1,14 +1,23 @@
-## v1.4.0 - Battery
+## v1.5.0 - Preserve DPI, Animation Enhance, full audit
 
-### New: Battery tab
-- **Health at a glance:** a health ring with state of health from the fuel gauge, charge cycles, real capacity (Qmax) as a share of design, battery age and a genuine-battery check.
-- **Now:** live current, power, voltage and temperature, refreshed every 3 seconds while the tab is open. Also input type, charge type, adapter power, and Android's time-to-full or time-to-empty.
-- **Battery health details:** design, full-charge and chemical capacity, charge left, gauge % against shown %, deep discharges, gauge status, cell type, made and first-used dates. Everything is read from the OPLUS fuel gauge; values the phone doesn't expose are left out.
-- **Wear trend:** a daily health snapshot drawn as a chart, with cycles since tracking began, wear per 100 cycles, and a forecast of when the battery reaches 80%.
-- **Battery life:** measured from your own discharges, with screen-on and screen-off drain kept separate. Shows %/h and mA, screen-on time per full charge, how long a full charge lasts with your use, the current discharge and recent sessions.
-- **Charging:** every charge logged with start and end %, mAh added, time, peak temperature and input. Also capacity measured from charge added against percent gained, the hottest charge and the highest current.
-- **Charging habits:** a 0–100 score with tips. It weighs charges to 95%+, hot charges, deep discharges and long overnight charges.
-- **Battery use by app:** Android's own estimate since the last full charge, with time on battery, screen-on time, deep sleep share and mAh per app.
-- **Charger driver log:** the raw fields from the OPLUS charger driver.
-- **Logger:** reads a few battery files every 2 minutes, only while the phone is awake (every minute while charging). It costs nothing in deep sleep. On by default, can be switched off, and history can be cleared.
-- Terminal: `debloater battery report | now | apps | clear`.
+### New: Tools > Display and animation
+- **Preserve DPI.** Keeps your smallest width after a restart, for ROMs that put it back to the default. It is set early in the boot and checked for one minute.
+- **Set the smallest width** from the module, or go back to the default.
+- **Animation Enhance.** Sets all three animation scales to 0.5x and keeps them after a restart. Turning it off brings the previous scales back.
+- Developer options can stay off. Both options are part of the full setup backup.
+- Terminal: `debloater display sw 480`, `display keep on`, `display anim on`, `display reset`.
+
+### Fixed
+- Re-apply after an OTA could uninstall apps you had only disabled. It now uses the original method.
+- An app on trial that you turned back on in Settings was still uninstalled when the trial ended. It is now kept.
+- Importing a setup now uses the imported removal method straight away, and starts or stops the battery logger to match.
+- The WebUI could open slowly while a finished trial was being processed.
+- The boot-loop guard also covers hidden system features and Preserve DPI. After 3 failed boots it turns them off.
+- Battery life figures no longer mix two discharges when the phone was charged while switched off.
+- No Sleep handles reinstalled apps correctly and stops trying to start apps that are no longer installed.
+- Two tasks starting at the same moment can no longer run together or overwrite each other's settings.
+
+### Faster and lighter
+- The watcher and battery logger start fewer processes per check, and the watcher asks Android for the screen state less often.
+- The WebUI reads settings and app states in fewer calls.
+- The Global catalog has 8 more ColorOS 17 apps.

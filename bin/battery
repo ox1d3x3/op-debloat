@@ -42,7 +42,14 @@ mkdir -p "$BD" "$RUN" 2>/dev/null
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
 conf_get() { v="$(sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1)"; echo "${v:-$2}"; }
 isnum() { case "$1" in ''|-|*[!0-9-]*) return 1 ;; esac; return 0; }
-rd() { [ -r "$1" ] && { v="$(tr -d '\r\n' <"$1" 2>/dev/null)"; [ -n "$v" ] && { echo "$v"; return 0; }; }; return 1; }
+rd() {  # first line of a file, read by the shell itself (no extra process per value)
+  [ -r "$1" ] || return 1
+  v=""; { IFS= read -r v <"$1"; } 2>/dev/null
+  [ -n "$v" ] && { echo "$v"; return 0; }
+  return 1
+}
+rdall() { [ -r "$1" ] && tr -d '\r\n' <"$1" 2>/dev/null; }
+nz() { echo "${1:-0}"; }   # empty values would shift the fields of the session files
 bo() { rd "$OXB/$1"; }
 bp() { rd "$PSB/$1"; }
 
@@ -86,14 +93,14 @@ trim() { [ "$(wc -l <"$1")" -gt 300 ] && { head -n 1 "$1"; tail -n 280 "$1"; } >
 
 # ------------------------------------------------------------------ charge sessions
 # state: start start_soc start_rm peak_t10 max_ma sum_ma n plug last_seen last_soc last_rm
-c_start() { now=$(date +%s); echo "$now $(b_soc) $(b_rm) $(b_t10) 0 0 0 $(b_plug) $now $(b_soc) $(b_rm)" >"$CCUR"; }
+c_start() { now=$(date +%s); echo "$now $(nz "$(b_soc)") $(nz "$(b_rm)") $(nz "$(b_t10)") 0 0 0 $(b_plug) $now $(nz "$(b_soc)") $(nz "$(b_rm)")" >"$CCUR"; }
 c_sample() {
   [ -f "$CCUR" ] || return
   set -- $(cat "$CCUR")
   t="$(b_t10)"; ma="$(b_ma)"; ma="${ma#-}"
   pk="$4"; [ "${t:-0}" -gt "$pk" ] 2>/dev/null && pk="$t"
   mx="$5"; [ "${ma:-0}" -gt "$mx" ] 2>/dev/null && mx="$ma"
-  echo "$1 $2 $3 $pk $mx $(( $6 + ${ma:-0} )) $(( $7 + 1 )) $8 $(date +%s) $(b_soc) $(b_rm)" >"$CCUR"
+  echo "$1 $2 $3 $pk $mx $(( $6 + ${ma:-0} )) $(( $7 + 1 )) $8 $(date +%s) $(nz "$(b_soc)") $(nz "$(b_rm)")" >"$CCUR"
 }
 c_end() {
   [ -f "$CCUR" ] || return
@@ -109,20 +116,23 @@ c_end() {
 
 # ------------------------------------------------------------------ discharge sessions
 # state: start start_soc last_seen last_soc last_screen on_secs off_secs on_drop off_drop
-d_start() { now=$(date +%s); s=0; screen_on && s=1; echo "$now $(b_soc) $now $(b_soc) $s 0 0 0 0" >"$DCUR"; }
+d_start() { now=$(date +%s); s=0; screen_on && s=1; soc="$(nz "$(b_soc)")"; echo "$now $soc $now $soc $s 0 0 0 0" >"$DCUR"; }
 d_sample() {
   [ -f "$DCUR" ] || return
   set -- $(cat "$DCUR")
   now=$(date +%s); soc="$(b_soc)"; s=0; screen_on && s=1
-  dt=$((now - $3)); drop=$(( $4 - ${soc:-$4} )); [ "$drop" -lt 0 ] && drop=0
+  # higher than last time: it was charged while the logger wasn't looking (phone off, logger
+  # stopped). Close the old session at its last reading and start a new one.
+  if [ "${soc:-0}" -gt $(($4 + 1)) ]; then d_close; d_start; return; fi
+  dt=$((now - $3)); [ "$dt" -lt 0 ] && dt=0; drop=$(( $4 - ${soc:-$4} )); [ "$drop" -lt 0 ] && drop=0
   on=$6; off=$7; ond=$8; offd=$9
   # the time between two samples counts as screen-on only if the screen was on at both ends
   if [ "$5" = 1 ] && [ "$s" = 1 ]; then on=$((on + dt)); ond=$((ond + drop)); else off=$((off + dt)); offd=$((offd + drop)); fi
   echo "$1 $2 $now ${soc:-$4} $s $on $off $ond $offd" >"$DCUR"
 }
-d_end() {
+d_end() { [ -f "$DCUR" ] || return; d_sample; d_close; }
+d_close() {
   [ -f "$DCUR" ] || return
-  d_sample
   set -- $(cat "$DCUR"); rm -f "$DCUR"
   dur=$(( $3 - $1 )); drop=$(( $2 - $4 ))
   [ "$dur" -ge 1800 ] && [ "$drop" -ge 2 ] || return  # at least 30 min and 2 %
@@ -136,6 +146,7 @@ d_end() {
 is_ours() { grep -q "$2" "$PROCFS/$1/cmdline" 2>/dev/null; }
 running() { p="$(cat "$PIDF" 2>/dev/null)"; [ -n "$p" ] && is_ours "$p" "battery" && echo "$p"; }
 run() {
+  op="$(running)" && [ "$op" != "$$" ] && exit 0   # started twice at the same moment
   echo $$ >"$PIDF"
   daily
   rm -f "$CCUR"   # a charge interrupted by a reboot can't be completed accurately
@@ -210,7 +221,7 @@ report() {
   [ -s "$DRN" ] && sed '1d; s/,/|/g; s/^/X|/' "$DRN"
   [ -s "$DAILY" ] && sed '1d; s/,/|/g; s/^/D|/' "$DAILY"
   # the charger driver's own log: names in one node, values in another
-  hd="$(bo battery_log_head)"; ct="$(bo battery_log_content)"
+  hd="$(rdall "$OXB/battery_log_head")"; ct="$(rdall "$OXB/battery_log_content")"
   if [ -n "$hd" ] && [ -n "$ct" ]; then
     echo "$hd" | tr ',' '\n' >"$RUN/.blh"; echo "$ct" | tr ',' '\n' >"$RUN/.blc"
     paste -d'|' "$RUN/.blh" "$RUN/.blc" | while IFS='|' read -r k v; do

@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.4.0"
+VER="1.5.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -98,9 +98,9 @@ conf_get() {
 
 conf_set() {
   touch "$CONF"
-  grep -v "^$1=" "$CONF" >"$CONF.tmp" 2>/dev/null
-  printf '%s=%s\n' "$1" "$2" >>"$CONF.tmp"
-  mv -f "$CONF.tmp" "$CONF"
+  # own temp file per process: the watcher and the WebUI may save a setting together
+  grep -v "^$1=" "$CONF" >"$CONF.$$" 2>/dev/null
+  printf '%s=%s\n' "$1" "$2" >>"$CONF.$$" && mv -f "$CONF.$$" "$CONF"
 }
 
 MODE="$(conf_get mode uninstall)"
@@ -160,6 +160,7 @@ cache() {
   pkgs_list -s -u >"$RUN/sys"
   pkgs_list -d >"$RUN/dis"
   pkgs_list >"$RUN/inst"
+  CACHED=1
 }
 
 inset() { grep -Fxq "$1" "$RUN/$2" 2>/dev/null; }
@@ -251,6 +252,8 @@ lock() {
     return 0
   fi
   op="$(cat "$RUN/lock/pid" 2>/dev/null)"
+  # no pid yet: the other process may have taken the lock this very moment
+  [ -n "$op" ] || { sleep 1; op="$(cat "$RUN/lock/pid" 2>/dev/null)"; }
   if [ -n "$op" ] && [ "$op" != "$$" ] && is_ours "$op"; then
     die "Another operation is running (pid $op)."
   fi
@@ -389,7 +392,12 @@ run_batch() {
   log "== $action '$label' ($total) mode=$MODE"
   while IFS= read -r p; do
     [ -z "$p" ] && continue
-    if [ "$action" = "remove" ]; then remove_one "$p" "$MODE"; else restore_one "$p"; fi
+    if [ "$action" = "remove" ]; then
+      bm="$MODE"
+      # re-applying: an app that was only disabled (or is on trial) is disabled again, not uninstalled
+      [ "$KEEP_METHOD" = 1 ] && [ "$(state_method "$p")" = disabled ] && bm=disable
+      remove_one "$p" "$bm"
+    else restore_one "$p"; fi
   done <"$RUN/batch.cur"
   out_end
   ops_log "$action" "$label"
@@ -410,7 +418,7 @@ profile_pkgs() {
       # optional rom prefix: cn:rec / glo:rec ; default is the active ROM
       r="$ROM"; cat_f="$CATALOG"
       case "$id" in
-        cn:*|glo:*) r="${id%%:*}"; id="${id#*:}"; cat_f="$DATA/catalog-$r.tsv" ;;
+        cn:*|glo:*) r="${id%%:*}"; id="${id#*:}"; cat_f="$(dfile "catalog-$r.tsv")" ;;
       esac
       grep -q "^$r|$id|" "$PROFILES_CONF" 2>/dev/null || die "Unknown profile: $id ($r)"
       grep -v '^#' "$cat_f" | while IFS='|' read -r pkg risk cat profs rest; do
@@ -536,13 +544,16 @@ cmd_info() {
   echo "base=$BASE"
   udir_init
   echo "userdir=$UDIR"
-  echo "dns_mode=$(settings get global private_dns_mode </dev/null 2>/dev/null | cat)"
-  echo "dns_host=$(settings get global private_dns_specifier </dev/null 2>/dev/null | cat)"
+  snap_on
+  echo "dns_mode=$(sget private_dns_mode)"
+  echo "dns_host=$(sget private_dns_specifier)"
   battery_read
   echo "battery=$BAT"
   echo "charging=$CHG"
   gms_status
   cmd_net status
+  cmd_display status
+  snap_off
   cmd_push status
   cmd_ai status x | grep -v '^gms_\|^ai_breeno='
   echo "reboot_pending=$(reboot_pending)"
@@ -593,7 +604,8 @@ cmd_webinit() {
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
   echo "@TRIALS"; cmd_trial_list
-  [ -n "$(trial_due)" ] && setsid nohup sh "$SELF" trial-check </dev/null >/dev/null 2>&1 &
+  # an "a && b &" list would run in a subshell that keeps the WebUI's stdout open
+  if [ -n "$(trial_due)" ]; then setsid nohup sh "$SELF" trial-check </dev/null >/dev/null 2>&1 & fi
   cmd_apps --cached
   # module page line: off the WebUI's critical path (own stdio, so the exec returns at once)
   setsid nohup sh "$SELF" desc </dev/null >/dev/null 2>&1 &
@@ -732,6 +744,16 @@ cmd_trial_check() {
     case "$(state_method "$p")" in disabled|suspended) printf '%s\t%s\t%s\n' "$p" "$end" "$start" >>"$TRIAL.tmp" ;; esac
   done <"$TRIAL"
   mv -f "$TRIAL.tmp" "$TRIAL"
+  if [ -n "$(trial_due)" ]; then
+    # turned back on outside OP Debloater (e.g. in Settings): you want it, so keep it
+    cache
+    for p in $(trial_due); do
+      [ "$(state_method "$p")" = disabled ] && inset "$p" inst && ! inset "$p" dis || continue
+      state_del "$p"
+      grep -v "^$(re_esc "$p")$TAB" "$TRIAL" >"$TRIAL.tmp"; mv -f "$TRIAL.tmp" "$TRIAL"
+      log "trial: $p was turned back on, keeping it"
+    done
+  fi
   trial_due >"$RUN/trial.due"
   if [ -s "$RUN/trial.due" ]; then
     n=$(grep -c . "$RUN/trial.due")
@@ -778,7 +800,10 @@ DEF_ORIG="$BASE/defaults.orig"
 GDIALER="com.google.android.dialer"
 GMSG="com.google.android.apps.messaging"
 role_of() { cmd role get-role-holders "$1" </dev/null 2>/dev/null | cat | tr -d '[] ' | head -n 1; }
-pkg_ok() { [ -n "$(pmc list packages "$1" | grep -x "package:$1")" ] && [ -z "$(pmc list packages -d "$1" | grep -x "package:$1")" ]; }
+pkg_ok() {
+  if [ "$CACHED" = 1 ]; then inset "$1" inst && ! inset "$1" dis; return; fi
+  [ -n "$(pmc list packages "$1" | grep -x "package:$1")" ] && [ -z "$(pmc list packages -d "$1" | grep -x "package:$1")" ]
+}
 def_apply() {
   for e in "android.app.role.DIALER:$GDIALER" "android.app.role.SMS:$GMSG"; do
     r="${e%%:*}"; p="${e#*:}"
@@ -861,7 +886,7 @@ cmd_catalog_reset() { rm -rf "$CUPD"; log "catalog: back to the bundled catalog"
 # settings, Private DNS, removed apps, No Sleep apps and modes, custom profiles.
 # The layout is fixed (one item per line) so the shell can read it back without jq;
 # the WebUI rewrites picked files in the same layout before importing.
-SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall auto_dexopt auto_backup google_defaults batt_log gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch"
+SETUP_KEYS="mode rom reapply_boot bootguard restore_on_uninstall auto_dexopt auto_backup google_defaults batt_log gms_unlock ai_power ai_cts net_global ns_on ns_start ns_end ns_charge ns_lowbat ns_launch anim_fast dpi_sw dpi_keep"
 
 setup_write() {  # $1 = output file
   n_rm=0; n_ns=0; n_pf=0
@@ -995,7 +1020,7 @@ cmd_setup_show() {
 # setup-import FILE [--only settings,dns,profiles,nosleep,removed]
 # Adds to the current setup: apps not in the file are never restored.
 cmd_setup_import() {
-  f="$1"; shift
+  f="$1"; src_name="${1##*/}"; shift
   only="settings,dns,profiles,nosleep,removed"
   [ "$1" = "--only" ] && only="$2"
   want() { case ",$only," in *",$1,"*) return 0 ;; esac; return 1; }
@@ -1004,7 +1029,7 @@ cmd_setup_import() {
   cache
   udir_init
   auto_backup "before import"
-  N_OK=0 N_SKIP=0 N_FAIL=0
+  N_OK=0 N_SKIP=0 N_FAIL=0 DPI_LATER=0
   t=0
   want settings && t=$((t + $(grep -c . "$RUN/setup.settings")))
   want dns && [ -s "$RUN/setup.dns" ] && t=$((t + 1))
@@ -1012,7 +1037,7 @@ cmd_setup_import() {
   want nosleep && t=$((t + $(grep -c . "$RUN/setup.nosleep")))
   want removed && t=$((t + $(grep -c . "$RUN/setup.removed")))
   out_begin "$t" "Import setup"
-  log "== import setup ${f##*/} ($only)"
+  log "== import setup $src_name ($only)"
 
   if want settings; then
     while IFS="$TAB" read -r k v; do
@@ -1027,7 +1052,14 @@ cmd_setup_import() {
         ai_cts)     sh "$SELF" ai cts "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         net_global) sh "$SELF" net "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         google_defaults) sh "$SELF" defaults "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
-        ns_*)       sh "$SELFDIR/nosleep" set "$k" "$v" >/dev/null 2>&1 ;;
+        ns_*)       sh "$SELFDIR/nosleep" set "$k" "$v" </dev/null >/dev/null 2>&1 ;;
+        anim_fast)  sh "$SELF" display anim "$( [ "$v" = 1 ] && echo on || echo off)" </dev/null >/dev/null ;;
+        dpi_sw)     sw_valid "$v" || { res skip "setting $k" - "invalid value"; continue; }
+                    conf_set "$k" "$v"; DPI_LATER=1 ;;
+        dpi_keep)   conf_set "$k" "$v"; DPI_LATER=1 ;;
+        mode)       case "$v" in uninstall|disable) ;; *) res skip "setting $k" - "invalid value"; continue ;; esac
+                    conf_set "$k" "$v"; MODE="$v" ;;   # used by the removals below
+        batt_log|auto_dexopt) sh "$SELF" config set "$k" "$v" </dev/null >/dev/null 2>&1 ;;   # also starts / stops it
         *)          conf_set "$k" "$v" ;;
       esac
       res ok "setting $k" - "$v"
@@ -1074,6 +1106,8 @@ cmd_setup_import() {
   out_end
   log "import setup done: $N_OK ok, $N_SKIP skipped, $N_FAIL failed"
   desc_update
+  # last, and a moment later: a new display size redraws every app, this WebUI included
+  if [ "$DPI_LATER" = 1 ]; then OPD_WAIT=4 setsid nohup sh "$SELF" display apply </dev/null >/dev/null 2>&1 & fi
 }
 
 # ---------------------------------------------------------------- undo / reapply
@@ -1104,6 +1138,7 @@ cmd_reapply() {
     [ "$MACHINE" = 1 ] && printf 'T\t0\tReapply\nS\t0\t0\t0\n' || echo "Nothing came back. All good."
     return 0
   fi
+  KEEP_METHOD=1
   run_batch remove "Reapply" "$RUN/batch.in"
 }
 
@@ -1355,6 +1390,7 @@ desc_update() {
     rm -f "$RUN/module.prop.tmp"
   fi
   printf '%s' "$line" >"$RUN/desc.last"
+  log_rotate
   [ -n "$how" ] && log "status ($how): $line"
   return 0
 }
@@ -1373,7 +1409,15 @@ net_want() {
     ntp_server)                  echo "time.android.com" ;;
   esac
 }
-sget() { settings get global "$1" </dev/null 2>/dev/null | cat; }
+# While a report is being built, global settings come from one "settings list" dump.
+SNAP=""
+sget() {
+  if [ -n "$SNAP" ]; then
+    _v="$(printf '%s\n' "$SNAP" | sed -n "s/^$1=//p" | head -n 1)"; printf '%s\n' "${_v:-null}"
+  else settings get global "$1" </dev/null 2>/dev/null | cat; fi
+}
+snap_on() { SNAP="$(settings list global </dev/null 2>/dev/null | cat)"; }
+snap_off() { SNAP=""; }
 
 cmd_net() {
   case "$1" in
@@ -1417,6 +1461,128 @@ cmd_push() {
   esac
 }
 
+# ---------------------------------------------------------------- display and animation
+# Preserve DPI: some ROM builds put the display size back to the default at every boot.
+# The wanted "smallest width" (dp, the number shown in Developer options) is saved and set
+# again during boot, so it survives a restart. It is stored in dp, not as a density, so it
+# stays right when the screen resolution is switched.
+# Animation Enhance: the three system animation scales at 0.5x instead of 1x.
+# Both use the normal system settings; Developer options can stay off.
+DSPO="$BASE/display.orig"     # key  original value (@density = display override)
+ANIM_KEYS="window_animation_scale transition_animation_scale animator_duration_scale"
+SW_MIN=320; SW_MAX=900
+
+disp_read() {  # sets DPI_PHYS DPI_OVR DPI_NOW PXW SW_NOW; fails while the window service is not up
+  _dd="$(wm density </dev/null 2>/dev/null | cat)"
+  _ds="$(wm size </dev/null 2>/dev/null | cat)"
+  DPI_PHYS="$(printf '%s\n' "$_dd" | sed -n 's/^Physical density: *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+  DPI_OVR="$(printf '%s\n' "$_dd" | sed -n 's/^Override density: *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+  DPI_NOW="${DPI_OVR:-$DPI_PHYS}"
+  _sz="$(printf '%s\n' "$_ds" | sed -n 's/^Override size: *\([0-9][0-9]*x[0-9][0-9]*\).*/\1/p' | head -n 1)"
+  [ -n "$_sz" ] || _sz="$(printf '%s\n' "$_ds" | sed -n 's/^Physical size: *\([0-9][0-9]*x[0-9][0-9]*\).*/\1/p' | head -n 1)"
+  _w="${_sz%x*}"; _h="${_sz#*x}"
+  [ -n "$DPI_NOW" ] && [ "$DPI_NOW" -gt 0 ] && [ -n "$_w" ] && [ -n "$_h" ] || return 1
+  PXW=$_w; [ "$_h" -lt "$_w" ] && PXW=$_h
+  SW_NOW=$((PXW * 160 / DPI_NOW))
+}
+sw_valid() {
+  case "$1" in ''|*[!0-9]*|?????*) return 1 ;; esac
+  [ "$1" -ge "$SW_MIN" ] && [ "$1" -le "$SW_MAX" ]
+}
+disp_orig() { grep -q "^$1$TAB" "$DSPO" 2>/dev/null || printf '%s\t%s\n' "$1" "$2" >>"$DSPO"; }
+disp_orig_keep() {  # $1 = grep options + pattern: keep only the matching rows
+  [ -f "$DSPO" ] || return 0
+  grep "$@" "$DSPO" >"$DSPO.tmp"; mv -f "$DSPO.tmp" "$DSPO"
+}
+
+disp_set() {  # $1 = smallest width; call disp_read first
+  _want=$((PXW * 160 / $1))
+  { [ "$SW_NOW" = "$1" ] || [ "$DPI_NOW" = "$_want" ]; } && return 0
+  _was=$SW_NOW
+  disp_orig @density "${DPI_OVR:-reset}"
+  wm density "$_want" </dev/null >/dev/null 2>&1
+  disp_read && [ "$DPI_NOW" = "$_want" ] || { log "display: could not set smallest width $1"; return 1; }
+  log "display: smallest width $_was -> $1 (density $_want)"
+}
+
+anim_apply() {  # leaves "Remove animations" (all scales 0) alone
+  _z=0
+  for k in $ANIM_KEYS; do case "$(sget "$k")" in 0|0.0) _z=$((_z + 1)) ;; esac; done
+  [ "$_z" = 3 ] && [ "$1" != force ] && return 0
+  for k in $ANIM_KEYS; do
+    v="$(sget "$k")"
+    disp_orig "$k" "$v"
+    [ "$v" = 0.5 ] || settings put global "$k" 0.5 </dev/null >/dev/null 2>&1
+  done
+}
+
+# what the saved options ask for; read again every time so a change made meanwhile wins
+disp_reapply() {
+  if [ "$(conf_get dpi_keep 0)" = 1 ]; then
+    _s="$(conf_get dpi_sw "")"
+    sw_valid "$_s" && disp_read && disp_set "$_s"
+  fi
+  [ "$(conf_get anim_fast 0)" = 1 ] && anim_apply
+  return 0
+}
+
+cmd_display() {
+  case "$1" in
+    sw)
+      sw_valid "$2" || die "Smallest width must be $SW_MIN-$SW_MAX"
+      disp_read || die "Could not read the display"
+      disp_set "$2" || die "The ROM refused this value"
+      [ "$(conf_get dpi_keep 0)" = 1 ] && conf_set dpi_sw "$2"
+      echo "OK sw=$2" ;;
+    reset)
+      conf_set dpi_keep 0; conf_set dpi_sw ""
+      wm density reset </dev/null >/dev/null 2>&1
+      disp_orig_keep -v "^@density$TAB"
+      log "display: back to the default size"; echo "OK reset" ;;
+    keep)
+      case "$2" in
+        on) disp_read || die "Could not read the display"
+            sw_valid "$SW_NOW" || die "Current smallest width ($SW_NOW) is out of range"
+            conf_set dpi_sw "$SW_NOW"; conf_set dpi_keep 1
+            log "display: preserving smallest width $SW_NOW"; echo "OK on sw=$SW_NOW" ;;
+        off) conf_set dpi_keep 0; conf_set dpi_sw ""; log "display: preserve off"; echo "OK off" ;;
+        *) die "Usage: display keep on|off" ;;
+      esac ;;
+    anim)
+      case "$2" in
+        on) conf_set anim_fast 1; anim_apply force; log "display: animation scales 0.5x"; echo "OK on" ;;
+        off)
+          conf_set anim_fast 0
+          for k in $ANIM_KEYS; do
+            v="$(sed -n "s/^$k$TAB//p" "$DSPO" 2>/dev/null | head -n 1)"
+            # nothing recorded, unset, or already 0.5 before: use the system default
+            case "$v" in ''|null|0.5) v=1 ;; esac
+            settings put global "$k" "$v" </dev/null >/dev/null 2>&1
+          done
+          disp_orig_keep "^@density$TAB"
+          log "display: animation scales restored"; echo "OK off" ;;
+        *) die "Usage: display anim on|off" ;;
+      esac ;;
+    apply) disp_reapply; echo "OK" ;;
+    boot)
+      # Set as soon as the window service answers (before the lock screen shows), then
+      # check for one minute after boot in case the ROM resets it late. Then it exits.
+      _n=0
+      while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$_n" -lt 200 ]; do
+        disp_reapply; sleep 2; _n=$((_n + 1))
+      done
+      [ "$(getprop sys.boot_completed)" = 1 ] || return 0
+      for _p in ${OPD_DISP_STEPS:-0 3 7 15 35}; do sleep "$_p"; disp_reapply; done ;;
+    *)
+      if disp_read; then
+        echo "dpi_sw_now=$SW_NOW"; echo "dpi_now=$DPI_NOW"; echo "dpi_sw_def=$((PXW * 160 / DPI_PHYS))"
+      fi
+      echo "dpi_keep=$(conf_get dpi_keep 0)"; echo "dpi_sw=$(conf_get dpi_sw "")"
+      echo "anim_fast=$(conf_get anim_fast 0)"
+      echo "anim_now=$(for k in $ANIM_KEYS; do v="$(sget "$k")"; [ "$v" = null ] && v=1; printf '%s ' "$v"; done)" ;;
+  esac
+}
+
 # ---------------------------------------------------------------- AI and gestures
 # Hold power for Gemini: ColorOS opens the default assistant on a power long-press unless
 # the region package declares the Breeno feature. The feature patcher hides that feature
@@ -1434,7 +1600,10 @@ AI_CTS_KEYS="circle_to_search_enable_navi circle_to_search_enable_home"
 ssget() { settings get secure "$1" </dev/null 2>/dev/null | cat; }
 ssput() { case "$2" in ""|null) settings delete secure "$1" ;; *) settings put secure "$1" "$2" ;; esac </dev/null >/dev/null 2>&1; }
 role_holder() { cmd role get-role-holders "$ASSIST_ROLE" </dev/null 2>/dev/null | cat | tr -d '[] ' | head -n 1; }
-gsa_installed() { [ -n "$(cmd package path "$GSA" </dev/null 2>/dev/null | cat | head -n 1)" ]; }
+gsa_installed() {
+  if [ "$CACHED" = 1 ]; then inset "$GSA" inst; return; fi
+  [ -n "$(cmd package path "$GSA" </dev/null 2>/dev/null | cat | head -n 1)" ]
+}
 
 ai_record() {  # $1 = group (power|cts), then keys; first value wins, never overwritten
   g="$1"; shift
@@ -1700,7 +1869,7 @@ menu() {
   11) Toggle mode (uninstall <-> disable)
    0) Exit
 EOF
-    printf 'Choice: '; read -r c
+    printf 'Choice: '; read -r c || exit 0   # terminal closed
     case "$c" in
       1) if menu_pick_profile; then collect --profile "$PICK"; run_batch remove "Profile $PICK" "$RUN/batch.in"; fi; pause ;;
       2) menu_read_pkgs && run_batch remove "Manual" "$RUN/batch.in"; pause ;;
@@ -1745,6 +1914,10 @@ Usage: debloater [command] [args]
   defaults on|off              Google Phone and Messages as default apps
   battery report|now|apps      battery health, live readings, battery use per app
   battery clear                clear the battery history
+  display sw N                 set the smallest width in dp (as in Developer options)
+  display reset                back to the default display size
+  display keep on|off          Preserve DPI: keep the current smallest width after a restart
+  display anim on|off          Animation Enhance: all animation scales at 0.5x
   config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
   nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
 Catalog: rom=auto|cn|glo (active: $ROM)
@@ -1806,6 +1979,7 @@ case "$c" in
   trial-list)      cmd_trial_list ;;
   trial-end)       cmd_trial_end "$@" ;;
   defaults)        cmd_defaults "$1" ;;
+  display)         [ -n "$OPD_WAIT" ] && sleep "$OPD_WAIT"; cmd_display "$1" "$2" ;;
   catalog-install) cmd_catalog_install "$1" ;;
   catalog-reset)   cmd_catalog_reset ;;
   autodex)         cmd_autodex "$1" ;;

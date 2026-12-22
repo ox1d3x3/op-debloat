@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1400" />
+  <link rel="stylesheet" href="style.css?v=1500" />
 </head>
 <body>
   <div class="app" id="app">
@@ -360,6 +360,25 @@
         </div>
 
         <div class="card">
+          <div class="card-title">Display and animation</div>
+          <p class="muted">No Developer options needed.</p>
+          <div class="setting plain"><span><b>Smallest width (DPI)</b><small id="dpiNow">–</small></span></div>
+          <div class="row">
+            <input id="dpiSw" class="input grow" type="number" inputmode="numeric" min="320" max="900" placeholder="411" aria-label="Smallest width in dp" />
+            <button class="btn primary" id="btnDpi">Apply</button>
+            <button class="btn" id="btnDpiReset">Default</button>
+          </div>
+          <p class="muted">A higher number makes everything smaller and fits more on screen.</p>
+          <label class="setting"><span><b>Preserve DPI</b><small>Keeps the smallest width after a restart, for ROMs that put it back to the default. It is set again early in the boot and checked for one minute.</small></span>
+            <span class="switch"><input type="checkbox" id="dpiKeep" /><i></i></span></label>
+          <p class="muted" id="dpiState"></p>
+          <div class="btnrow" id="dpiFix" hidden><button class="btn sm primary" id="btnDpiSaved"></button><button class="btn sm" id="btnDpiCur"></button></div>
+          <label class="setting"><span><b>Animation Enhance</b><small>Sets the window, transition and animator scales to 0.5x so the phone feels faster, and keeps them after a restart. Turning it off brings the previous scales back.</small></span>
+            <span class="switch"><input type="checkbox" id="animFast" /><i></i></span></label>
+          <p class="muted" id="animState"></p>
+        </div>
+
+        <div class="card">
           <div class="card-title">AI and gestures</div>
           <div class="reqlist" id="aiReq"></div>
           <label class="setting"><span><b>Hold power for Gemini</b><small>Long-press the power button to open Gemini instead of Breeno, with the normal vibration. Makes Gemini the default assistant and hides the region flag that sends the power key to Breeno. Systemless: turn it off and reboot to undo.</small></span>
@@ -441,6 +460,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1400"></script>
+  <script type="module" src="app.js?v=1500"></script>
 </body>
 </html>

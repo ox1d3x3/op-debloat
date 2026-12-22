@@ -9,7 +9,7 @@ done
 
 # No Sleep: always give the battery settings back
 [ -f "$BASE/bin/nosleep" ] && [ -s "$BASE/nosleep.applied" ] && NS=1 || NS=0
-[ -s "$BASE/netfix.orig" ] || [ -s "$BASE/ai.orig" ] || [ -s "$BASE/defaults.orig" ] && NET=1 || NET=0
+[ -s "$BASE/netfix.orig" ] || [ -s "$BASE/ai.orig" ] || [ -s "$BASE/defaults.orig" ] || [ -s "$BASE/display.orig" ] && NET=1 || NET=0
 
 if [ "$NS" = 0 ] && [ "$NET" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; }; then
   rm -rf "$BASE"
@@ -33,6 +33,17 @@ fi
       [ -z "$k" ] && continue
       case "$v" in ""|null) settings delete global "$k" ;; *) settings put global "$k" "$v" ;; esac </dev/null >/dev/null 2>&1
     done <"$BASE/netfix.orig"
+  fi
+  # Display size and animation scales
+  if [ -s "$BASE/display.orig" ]; then
+    TAB="$(printf '\t')"
+    while IFS="$TAB" read -r k v; do
+      case "$k" in
+        "") ;;
+        @density) wm density "${v:-reset}" </dev/null >/dev/null 2>&1 ;;
+        *) case "$v" in ""|null) settings delete global "$k" ;; *) settings put global "$k" "$v" ;; esac </dev/null >/dev/null 2>&1 ;;
+      esac
+    done <"$BASE/display.orig"
   fi
   # AI and gestures: original assistant, power key and Circle to Search settings
   if [ -s "$BASE/ai.orig" ]; then

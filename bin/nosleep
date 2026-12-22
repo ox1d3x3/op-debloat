@@ -59,9 +59,8 @@ conf_get() {
 
 conf_set() {
   touch "$CONF"
-  grep -v "^$1=" "$CONF" >"$CONF.tmp" 2>/dev/null
-  printf '%s=%s\n' "$1" "$2" >>"$CONF.tmp"
-  mv -f "$CONF.tmp" "$CONF"
+  grep -v "^$1=" "$CONF" >"$CONF.$$" 2>/dev/null
+  printf '%s=%s\n' "$1" "$2" >>"$CONF.$$" && mv -f "$CONF.$$" "$CONF"
 }
 
 valid_pkg() {
@@ -93,7 +92,8 @@ int() {  # "0705" -> 705
   printf '%s' "$n"
 }
 
-now_epoch() { date +%s; }
+# seconds since 1970 in NOW, without starting a process where the shell can do it
+now_set() { NOW="${EPOCHREALTIME%%[.,]*}"; [ -n "$NOW" ] || NOW="$(date +%s)"; }
 
 # ------------------------------------------------------------------ environment
 # all settings in one pass over the config file (no extra processes per watcher loop)
@@ -215,11 +215,12 @@ thaw() {  # uid pid
     && echo "$2" >"$FZ/cgroup.procs" 2>/dev/null
 }
 
-stamp_age() {  # file -> seconds since stamp (large if missing)
-  t="$(cat "$1" 2>/dev/null)"
-  case "$t" in ''|*[!0-9]*) echo 999999; return ;; esac
-  echo $(( $(now_epoch) - t ))
+age_set() {  # file -> AGE = seconds since stamp (large if missing); starts no process
+  _t=""; [ -r "$1" ] && read -r _t <"$1"
+  case "$_t" in ''|*[!0-9]*) AGE=999999; return ;; esac
+  now_set; AGE=$((NOW - _t))
 }
+stamp_age() { age_set "$1"; echo "$AGE"; }
 
 # ------------------------------------------------------------------ smart start
 # Escalates from invisible to visible methods:
@@ -252,6 +253,10 @@ is_running() { ps_snapshot; [ -n "$(pids_of "$1")" ]; }
 
 screen_on() {
   case "${OPD_SCREEN:-}" in on) return 0 ;; off) return 1 ;; esac
+  # panel brightness 0 = certainly off, no need for the much heavier dumpsys
+  _b="${OPD_BL:-/sys/class/backlight}/panel0-backlight/brightness"
+  _v=""; [ -r "$_b" ] && read -r _v <"$_b"
+  [ "$_v" = 0 ] && return 1
   dumpsys power </dev/null 2>/dev/null | cat | grep -m 1 'mWakefulness=' | grep -q 'Awake'
 }
 
@@ -311,15 +316,18 @@ start_app() {
 maintain() {  # pkg mode uid
   p="$1"; mode="$2"; uid="$3"
   # standby bucket decays over time; refresh every 10 min
-  [ "$(stamp_age "$NSD/$p.b")" -ge 600 ] && {
+  age_set "$NSD/$p.b"
+  [ "$AGE" -ge 600 ] && {
     c activity set-standby-bucket "$p" active >/dev/null
     c activity set-inactive "$p" false >/dev/null
     date +%s >"$NSD/$p.b"
   }
   pids="$(pids_of "$p")"
   if [ -z "$pids" ]; then
+    [ -f "$NSD/$p.gone" ] && return 0   # not installed any more: nothing to start
     gap=55; [ "$mode" = agg ] && gap=25
-    if [ "$(stamp_age "$NSD/$p.r")" -ge "$gap" ]; then
+    age_set "$NSD/$p.r"
+    if [ "$AGE" -ge "$gap" ]; then
       # remembered "needs opening" and not allowed right now -> nothing to do this round
       if [ -f "$NSD/$p.nl" ] && ! launch_allowed; then return 0; fi
       start_app "$p"
@@ -461,6 +469,33 @@ daemon_healthy() {  # beat within two loop intervals (+1 min), at least 4 minute
   [ "$(stamp_age "$RUN/ns.beat")" -lt "$lim" ]
 }
 
+# App ids change when an app is reinstalled, and apps can be uninstalled while listed.
+# One package list refreshes the ids and marks the missing apps, so the watcher neither
+# checks the wrong freezer group nor keeps trying to start an app that is gone.
+uid_refresh() {
+  [ -s "$NSL" ] || return 0
+  c package list packages -U --user "$UIDN" | sed -n 's/^package:\([^ ]*\) uid:\([0-9]*\).*/\1 \2/p' >"$RUN/ns.uids"
+  [ "$(grep -c . "$RUN/ns.uids")" -ge 20 ] || return 0   # package service busy
+  while IFS="$TAB" read -r p mode uid added; do
+    [ -n "$p" ] || continue
+    nu="$(sed -n "s/^$(re_esc "$p") //p" "$RUN/ns.uids" | head -n 1)"
+    if [ -z "$nu" ]; then
+      [ -f "$NSD/$p.gone" ] || { touch "$NSD/$p.gone"; log "gone    $p is not installed, waiting for it to come back"; }
+      continue
+    fi
+    if [ -f "$NSD/$p.gone" ]; then
+      rm -f "${NSD:?}/${p:?}.gone" "${NSD:?}/${p:?}.d"; log "back    $p is installed again"
+    fi
+    [ "$nu" = "$uid" ] && continue
+    [ -n "$(tsv_get "$NSL" "$p")" ] || continue
+    tsv_del "$NSL" "$p"; printf '%s\t%s\t%s\t%s\n' "$p" "$mode" "$nu" "$added" >>"$NSL"
+    in_applied "$p" && boost "$p" "$mode"   # a reinstall clears the exemptions
+    log "uid     $p $uid -> $nu"
+  done <<EOT
+$(cat "$NSL")
+EOT
+}
+
 daemon() {
   if daemon_healthy; then echo "running"; exit 0; fi
   echo $$ >"$PIDF"
@@ -468,8 +503,9 @@ daemon() {
   log "daemon start (pid $$)"
   trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
   while :; do
-    date +%s >"$RUN/ns.beat"
+    now_set; echo "$NOW" >"$RUN/ns.beat"
     conf_load
+    if [ $((NOW - ${last_uid:-0})) -ge 21600 ]; then last_uid=$NOW; phase; uid_refresh; fi
     if ! ns_active; then
       for p in $(cat "$NSA" 2>/dev/null); do release "$p" "disabled"; done
       if ! need_daemon; then
@@ -489,7 +525,7 @@ daemon() {
     iv="${OPD_INTERVAL:-$iv}"
     [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
     # refresh the module status line about every 5 minutes (it only writes when it changed)
-    now=$(date +%s)
+    now_set; now=$NOW
     # trials that ended (try before removing): checked hourly
     if [ -s "$BASE/trial.tsv" ] && [ $((now - ${last_trial:-0})) -ge 3600 ]; then
       last_trial=$now

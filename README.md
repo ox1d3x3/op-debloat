@@ -45,6 +45,7 @@
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
 - **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
+- **Display and animation.** Preserve DPI keeps your smallest width after a restart on ROMs that reset it; Animation Enhance sets all animation scales to 0.5x. No Developer options needed.
 - **AI and gestures.**
   - *Hold power for Gemini:* long-press power opens Gemini instead of Breeno, using ColorOS's own Gemini path (no LSPosed). Systemless; originals restored when turned off.
   - *Circle to Search on the gesture bar:* switch for the built-in long-press, where the system supports it.
@@ -135,6 +136,9 @@ debloater defaults on           Google Phone and Messages as default apps
 debloater ai req                Google apps the AI features need, and their state
 debloater ai power on           hold power for Gemini instead of Breeno (reboot to apply)
 debloater ai cts on|off         Circle to Search on the gesture bar
+debloater display sw 480        set the smallest width (dp); "display reset" for the default
+debloater display keep on|off   Preserve DPI: keep it after a restart
+debloater display anim on|off   Animation Enhance: animation scales at 0.5x
 debloater push on               keep Google Play services awake 24/7 (reliable notifications)
 debloater net on                global connection check and time servers (off restores the originals)
 debloater config set mode disable

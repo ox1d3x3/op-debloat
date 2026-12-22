@@ -445,3 +445,9 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 .approw .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
 .approw small { color: var(--muted); }
 
+/* display and animation */
+.setting.plain { border-top: 0; padding-bottom: 6px; }
+.row .input { margin-top: 0; }
+.row + .muted { margin: 8px 0 4px; }
+#dpiFix { margin-bottom: 12px; }
+#dpiState:empty, #animState:empty { display: none; }
