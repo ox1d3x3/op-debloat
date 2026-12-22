@@ -12,17 +12,27 @@ rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/loc
        "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" \
        "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" "$BASE/run/ai.status" "$BASE/run/features.applied" "$BASE/run/autodex.pid" "$BASE/run/ns.revives" "$BASE/run/a11y.fixes" "$BASE/run/bat.pid" 2>/dev/null
 
-# Hide system features (CN GMS restrictions, Breeno power key) before system_server reads them
-if grep -qE '^(gms_unlock|ai_power)=1' "$BASE/config" 2>/dev/null && [ -f "$MODDIR/bin/gmsfix" ]; then
-  sh "$MODDIR/bin/gmsfix" apply
+# Boot-loop guard: counts unfinished boots whenever something that changes the boot is on
+conf_on() { grep -qE "^($1)=1" "$BASE/config" 2>/dev/null; }
+if ! grep -q '^bootguard=0' "$BASE/config" 2>/dev/null; then
+  if [ -s "$BASE/state.tsv" ] || conf_on 'gms_unlock|ai_power|dpi_keep'; then
+    n="$(cat "$BASE/bootcount" 2>/dev/null)"
+    case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    n=$((n + 1))
+    echo "$n" > "$BASE/bootcount"
+    if [ "$n" -ge 3 ]; then
+      touch "$BASE/rescue"
+      # also stop hiding features and changing the display size (turn them on again later)
+      sed -E 's/^(gms_unlock|ai_power|dpi_keep)=1/\1=0/' "$BASE/config" >"$BASE/config.new" 2>/dev/null
+      [ -s "$BASE/config.new" ] && mv -f "$BASE/config.new" "$BASE/config"
+    fi
+  else
+    echo 0 > "$BASE/bootcount"
+  fi
 fi
 
-grep -q '^bootguard=0' "$BASE/config" 2>/dev/null && exit 0
-[ -s "$BASE/state.tsv" ] || { echo 0 > "$BASE/bootcount"; exit 0; }
-
-n="$(cat "$BASE/bootcount" 2>/dev/null)"
-case "$n" in ''|*[!0-9]*) n=0 ;; esac
-n=$((n + 1))
-echo "$n" > "$BASE/bootcount"
-[ "$n" -ge 3 ] && touch "$BASE/rescue"
+# Hide system features (CN GMS restrictions, Breeno power key) before system_server reads them
+if conf_on 'gms_unlock|ai_power' && [ -f "$MODDIR/bin/gmsfix" ]; then
+  sh "$MODDIR/bin/gmsfix" apply
+fi
 exit 0

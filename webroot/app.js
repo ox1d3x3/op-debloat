@@ -1,7 +1,7 @@
-// OP Debloater WebUI v1.0.0 — by Ox1d3x3
+// OP Debloater WebUI — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -182,7 +182,7 @@ async function boot() {
       renderAll();
       bootEl.hidden = true;
       wire();
-      go(location.hash.slice(1) || "home");
+      go(startView());
       loadLabels();
       reload(false);   // fresh data replaces the cached view in a moment
       autoCheckCatalog();
@@ -194,10 +194,21 @@ async function boot() {
   if (!ok) return;
   bootEl.hidden = true;
   wire();
-  go(location.hash.slice(1) || "home");
+  go(startView());
   loadLabels();
   autoCheckCatalog();
 }
+
+// Changing the display size makes the manager reopen this page: come back to the same tab.
+function startView() {
+  try {
+    const r = JSON.parse(localStorage.getItem("opd.return") || "null");
+    localStorage.removeItem("opd.return");
+    if (r && Date.now() - r.t < 30000) return r.v;
+  } catch {}
+  return location.hash.slice(1) || "home";
+}
+function rememberView() { try { localStorage.setItem("opd.return", JSON.stringify({ v: S.view, t: Date.now() })); } catch {} }
 
 const INIT_KEY = "opd.init";
 function readInitCache() {
@@ -959,8 +970,10 @@ async function batLoad() {
   renderBattery();
 }
 async function batNow() {
-  if (!S.bat) return;
+  if (!S.bat || batNow._busy) return;   // never queue a reading behind a slow one
+  batNow._busy = true;
   const r = await eng(["battery", "now"]);
+  batNow._busy = false;
   const n = {};
   for (const l of (r.stdout || "").split("\n")) { const i = l.indexOf("="); if (i > 0) n[l.slice(2, i)] = l.slice(i + 1).trim(); }
   if (Object.keys(n).length) { S.bat.n = n; renderBatNow(); }
@@ -1174,6 +1187,9 @@ const SETUP_LABELS = {
   mode: "Removal method", rom: "Catalog", reapply_boot: "Re-apply on boot", bootguard: "Boot-loop guard",
   restore_on_uninstall: "Restore when module is removed", gms_unlock: "Remove CN GMS restrictions",
   ai_power: "Hold power for Gemini", ai_cts: "Circle to Search on the gesture bar", net_global: "Global connection check and time",
+  auto_dexopt: "Optimise after a system update", auto_backup: "Back up before every change",
+  google_defaults: "Google Phone and Messages as defaults", batt_log: "Battery logger",
+  anim_fast: "Animation Enhance", dpi_sw: "Smallest width", dpi_keep: "Preserve DPI",
   ns_on: "No Sleep", ns_start: "Day starts", ns_end: "Bedtime", ns_charge: "Stay awake while charging",
   ns_lowbat: "Low battery pause", ns_launch: "Open apps that can't start silently",
 };
@@ -1233,7 +1249,7 @@ async function showSetupPreview(path) {
   const here = rm.filter((p) => S.apps.get(p)?.status === "active" && !S.apps.get(p).prot).length;
   const nsHere = ns.filter(([p]) => S.apps.has(p)).length;
   const dnsTxt = dns.mode === "hostname" && dns.host && dns.host !== "null" ? dns.host : "Automatic";
-  const val = (k, v) => (k === "mode" ? (v === "disable" ? "disable only" : "uninstall") : k === "rom" ? v : /^(ns_start|ns_end)$/.test(k) ? v.replace(/^(\d\d)(\d\d)$/, "$1:$2") : k === "ns_lowbat" ? v + "%" : v === "1" ? "on" : v === "0" ? "off" : v);
+  const val = (k, v) => (k === "mode" ? (v === "disable" ? "disable only" : "uninstall") : k === "rom" ? v : /^(ns_start|ns_end)$/.test(k) ? v.replace(/^(\d\d)(\d\d)$/, "$1:$2") : k === "ns_lowbat" ? v + "%" : k === "dpi_sw" ? v + " dp" : v === "1" ? "on" : v === "0" ? "off" : v);
   const sec = (id, title, sub, n) => `<label class="setup-sec"><input type="checkbox" data-sec="${id}" ${n ? "checked" : "disabled"} />
       <span><b>${title}</b><small>${sub}</small></span></label>`;
   const other = kv.device && kv.device !== kv.this_device;
@@ -1390,11 +1406,56 @@ function renderTools() {
     : i.ai_area === "domestic"
       ? "Not available on the China system build: ColorOS uses this gesture for its own screen recognition."
       : "This ROM doesn't include Circle to Search.";
+  renderDisplay();
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
   $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. "
     : i.auto_dexopt === "1" ? "⏳ Not optimised on this build yet: runs automatically the next time the phone charges with the screen off. "
     : "⛔ Not run on this system build yet. ")
     + (last ? `Last run: ${new Date(last * 1000).toLocaleString()} · took ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "");
+}
+
+// ------------------------------------------------------------------ display and animation
+function renderDisplay() {
+  const i = S.info, now = Number(i.dpi_sw_now) || 0, def = Number(i.dpi_sw_def) || 0, saved = Number(i.dpi_sw) || 0;
+  const keep = i.dpi_keep === "1";
+  $("#dpiNow").textContent = now ? `Now ${now} dp${now === def ? " (default)" : ` · default ${def} dp`}` : "Could not read the display size.";
+  if (document.activeElement !== $("#dpiSw")) $("#dpiSw").value = now || "";
+  for (const id of ["#dpiSw", "#btnDpi", "#btnDpiReset"]) $(id).disabled = !now;
+  $("#dpiKeep").checked = keep;
+  $("#dpiKeep").disabled = !now && !keep;
+  const diff = keep && now && saved && now !== saved;
+  $("#dpiFix").hidden = !diff;
+  $("#btnDpiSaved").textContent = `Use ${saved} dp`;
+  $("#btnDpiCur").textContent = `Keep ${now} dp`;
+  $("#dpiState").textContent = diff ? `${saved} dp is saved for the next restart, but the display is at ${now} dp now.`
+    : keep ? `✅ ${saved} dp is kept after a restart.` : "";
+  $("#animFast").checked = i.anim_fast === "1";
+  const a = (i.anim_now || "").trim().split(/\s+/).filter(Boolean);
+  const same = a.every((x) => Number(x) === Number(a[0]));
+  $("#animState").textContent = !a.length ? "" : `Scales now: ${same ? a[0] + "x" : a.map((x) => x + "x").join(" / ") + " (window / transition / animator)"}`;
+}
+async function displayCmd(args, okMsg) {
+  if (args[0] !== "anim") rememberView();
+  const r = await eng(["display", ...args]);
+  const ok = r.stdout.includes("OK");
+  const st = await eng(["display", "status"]);
+  for (const l of st.stdout.split("\n")) { const k = l.indexOf("="); if (k > 0) S.info[l.slice(0, k)] = l.slice(k + 1).trim(); }
+  renderDisplay();
+  toast(ok ? okMsg : (r.stdout + r.stderr).replace(/^E\t|^\[!\]\s*/m, "").trim() || "Could not change setting");
+  return ok;
+}
+function wireDisplay() {
+  $("#btnDpi").onclick = () => {
+    const v = Number($("#dpiSw").value);
+    if (!Number.isInteger(v) || v < 320 || v > 900) return toast("Enter a number from 320 to 900");
+    $("#dpiSw").blur();
+    displayCmd(["sw", String(v)], S.info.dpi_keep === "1" ? `${v} dp set and saved` : `${v} dp set. Turn on Preserve DPI to keep it after a restart`);
+  };
+  $("#btnDpiReset").onclick = () => displayCmd(["reset"], "Default display size");
+  $("#dpiKeep").onchange = (e) => displayCmd(["keep", e.target.checked ? "on" : "off"], e.target.checked ? "The current size is kept after a restart" : "Preserve DPI off");
+  $("#btnDpiSaved").onclick = () => displayCmd(["apply"], "Saved size applied");
+  $("#btnDpiCur").onclick = () => displayCmd(["keep", "on"], "Current size saved");
+  $("#animFast").onchange = (e) => displayCmd(["anim", e.target.checked ? "on" : "off"], e.target.checked ? "Animations at 0.5x" : "Previous animation scales restored");
 }
 
 // ------------------------------------------------------------------ wiring
@@ -1480,6 +1541,8 @@ function wire() {
     renderProfiles();
     toast(`Catalog: ${S.info.catalog === "cn" ? "COS CN" : "COS GLO"}`);
   };
+
+  wireDisplay();
 
   // no sleep
   wireNoSleep();

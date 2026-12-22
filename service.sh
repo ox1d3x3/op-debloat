@@ -39,6 +39,11 @@ wait_pm() {
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$BASE/logs/debloater.log"; }
 
+# --- Preserve DPI / Animation Enhance: set early in boot, own process, exits a minute after boot ---
+if [ ! -f "$BASE/rescue" ] && grep -qE '^(dpi_keep|anim_fast)=1' "$BASE/config" 2>/dev/null; then
+  setsid nohup sh "$ENG" display boot </dev/null >/dev/null 2>&1 &
+fi
+
 # --- Boot-loop rescue ---
 if [ -f "$BASE/rescue" ]; then
   log "BOOTGUARD: rescue mode - restoring all removed packages"
