@@ -6,16 +6,16 @@
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
   <link rel="icon" href="logo.svg" />
-  <link rel="stylesheet" href="style.css?v=1610" />
+  <link rel="stylesheet" href="style.css?v=2000" />
 </head>
 <body>
   <div class="app" id="app">
 
     <header class="topbar">
-      <img class="logo" src="logo.svg?v=1610" alt="" />
+      <img class="logo" src="logo.svg?v=2000" alt="" />
       <div class="brand">
         <div class="brand-name">OP Debloater</div>
-        <div class="brand-sub" id="subline">ColorOS · OxygenOS</div>
+        <div class="brand-sub" id="subline">For all Android</div>
       </div>
       <button class="icon-btn" id="btnRefresh" aria-label="Refresh">
         <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
@@ -36,7 +36,7 @@
         <div class="card status-card" id="statusCard">
           <button class="srow" data-goto-tab="nosleep"><span>System Watcher</span><b id="stWatch">–</b></button>
           <button class="srow" data-goto-tab="tools"><span>System optimised</span><b id="stOpt">–</b></button>
-          <button class="srow" data-goto-tab="tools"><span>GMS restrictions</span><b id="stGms">–</b></button>
+          <button class="srow" data-goto-tab="tools" id="rowGms"><span>GMS restrictions</span><b id="stGms">–</b></button>
         </div>
         <div class="stats">
           <button class="stat" data-goto="apps" data-filter="mine">
@@ -145,7 +145,7 @@
       <section class="view" data-view="profiles" hidden>
         <div class="card romcard">
           <div class="romcard-txt">
-            <div class="card-title">Preload catalog</div>
+            <div class="card-title">App list</div>
             <div class="muted" id="romSub">–</div>
           </div>
           <div class="seg" id="segRom">
@@ -163,6 +163,12 @@
           <button class="btn sm primary" id="btnSaveProfile">Save selection as profile</button>
         </div>
         <div id="profList" class="profiles"></div>
+        <div class="card" id="shareCard">
+          <div class="card-title">Share your phone's apps</div>
+          <p class="muted" id="shareSub">Makes a file with the system apps of this phone, so they can be added to the list for everyone. Apps you removed with OP Debloater are marked as tested. Apps you installed yourself, accounts and serial numbers are never included.</p>
+          <div class="btnrow"><button class="btn primary" id="btnShareMake">Make the file</button><button class="btn" id="btnShareOpen" hidden>Submit on GitHub</button></div>
+          <div id="shareResult" class="result" hidden></div>
+        </div>
       </section>
 
       <!-- NO SLEEP -->
@@ -211,7 +217,7 @@
 
         <div class="card">
           <div class="card-title">Keep accessibility services on</div>
-          <p class="muted">ColorOS turns accessibility services off when it closes their app (automation, gesture and keyboard helpers). Switch one on here and the watcher turns it back on within a minute.</p>
+          <p class="muted">Many phones turn accessibility services off when they close their app (automation, gesture and keyboard helpers). Switch one on here and the watcher turns it back on within a minute.</p>
           <div id="a11yList" class="reqlist"></div>
         </div>
 
@@ -228,7 +234,7 @@
             <li>A light watcher checks every minute (30 s with Aggressive apps): if an app isn't running it starts it, and if the system freezes it, it thaws it. At bedtime the watcher leaves Optimised apps alone.</li>
             <li>Starting is smart: first silently (no screen), and only if an app can't be started that way is it opened briefly. By default this happens only while the screen is off, so it never interrupts you.</li>
             <li>Removing an app (or the module) restores its original battery settings exactly.</li>
-            <li>Tip: in ColorOS, also set the app's <b>Battery usage</b> to <i>Allow background activity</i>. Use the settings button next to each app.</li>
+            <li>Tip: also allow background activity for the app in the phone's own battery settings (on ColorOS: <b>Battery usage</b>, <i>Allow background activity</i>). Use the settings button next to each app.</li>
           </ul>
         </details>
       </section>
@@ -397,10 +403,10 @@
         <div class="card">
           <div class="card-title">AI and gestures</div>
           <div class="reqlist" id="aiReq"></div>
-          <label class="setting"><span><b>Hold power for Gemini</b><small>Long-press the power button to open Gemini instead of Breeno, with the normal vibration. Makes Gemini the default assistant and hides the region flag that sends the power key to Breeno. Systemless: turn it off and reboot to undo.</small></span>
+          <label class="setting"><span><b>Hold power for Gemini <em class="only">ColorOS only</em></b><small>Long-press the power button to open Gemini instead of Breeno, with the normal vibration. Makes Gemini the default assistant and hides the region flag that sends the power key to Breeno. Systemless: turn it off and reboot to undo.</small></span>
             <span class="switch"><input type="checkbox" id="aiPower" /><i></i></span></label>
           <p class="muted" id="aiPowerState">–</p>
-          <label class="setting"><span><b>Circle to Search on the gesture bar</b><small>Long-press the gesture bar (or the home key) to search anything on screen. Built into this system; this keeps it switched on.</small></span>
+          <label class="setting"><span><b>Circle to Search on the gesture bar <em class="only">ColorOS only</em></b><small>Long-press the gesture bar (or the home key) to search anything on screen. Built into this system; this keeps it switched on.</small></span>
             <span class="switch"><input type="checkbox" id="aiCts" /><i></i></span></label>
           <p class="muted" id="aiCtsState">–</p>
         </div>
@@ -408,14 +414,14 @@
         <div class="card">
           <div class="card-title">China ROM tools</div>
           <p class="muted" id="cnHint" hidden></p>
-          <label class="setting"><span><b>Remove CN GMS restrictions</b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot. Systemless: turn it off and reboot to undo.</small></span>
+          <label class="setting"><span><b>Remove CN GMS restrictions <em class="only">ColorOS only</em></b><small>China ColorOS flags itself so Google Play services runs in a restricted mode. This hides those two flags at boot. Systemless: turn it off and reboot to undo.</small></span>
             <span class="switch"><input type="checkbox" id="gmsOn" /><i></i></span></label>
           <p class="muted" id="gmsState">–</p>
           <label class="setting"><span><b>Reliable Google push</b><small>Keeps Google Play services out of Doze and the app freezer around the clock, so notifications from apps that use Google push arrive on time. Adds it to No Sleep as Aggressive.</small></span>
             <span class="switch"><input type="checkbox" id="pushOn" /><i></i></span></label>
           <label class="setting"><span><b>Global connection check and time</b><small>Uses Google's servers to check that Wi-Fi has internet and to set the clock, instead of servers in China. Helps with "connected, no internet" and slow Wi-Fi checks abroad. The original values are restored when turned off. Not for use inside China.</small></span>
             <span class="switch"><input type="checkbox" id="netOn" /><i></i></span></label>
-          <label class="setting"><span><b>Google Phone and Messages as default apps</b><small>Makes Google Phone the phone app and Google Messages the SMS app, and keeps them as defaults if ColorOS switches back. Your previous apps come back when turned off.</small></span>
+          <label class="setting"><span><b>Google Phone and Messages as default apps</b><small>Makes Google Phone the phone app and Google Messages the SMS app, and keeps them as defaults if the system switches back. Your previous apps come back when turned off.</small></span>
             <span class="switch"><input type="checkbox" id="defOn" /><i></i></span></label>
           <div class="reqlist" id="defReq"></div>
         </div>
@@ -476,6 +482,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1610"></script>
+  <script type="module" src="app.js?v=2000"></script>
 </body>
 </html>

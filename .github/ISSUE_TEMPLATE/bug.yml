@@ -1,0 +1,22 @@
+name: Report a problem
+description: Something in OP Debloater does not work
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone, system and root manager
+      placeholder: OnePlus 13, ColorOS 17, SukiSU
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report file
+      description: "Home > Health check > Save report. It holds your phone model, settings, app lists and logs. Look through it before you attach it."

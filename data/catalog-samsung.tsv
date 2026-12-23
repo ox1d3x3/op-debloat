@@ -1,0 +1,45 @@
+# OP Debloater catalog - Samsung Galaxy (One UI)
+# BETA. Collected from public sources, not yet confirmed on a real phone.
+# Format: package|risk|category|profiles|name|description
+#   risk     : caution until it was tested on a real phone, then safe. expert = breaks a feature.
+#   profiles : min, rec, max, gapps (see "common" in profiles.conf), or - for none.
+#              min and rec only take safe apps.
+# Packages that are not installed on a phone are skipped. protected.txt always wins.
+# How to add your phone: CONTRIBUTING.md
+
+# ---------------- Bixby ----------------
+com.samsung.android.bixby.agent|caution|Bixby|max|Bixby Voice|Voice assistant
+com.samsung.android.bixby.agent.dummy|caution|Bixby|max|Bixby Stub|Placeholder for Bixby
+com.samsung.android.bixby.wakeup|caution|Bixby|max|Bixby Wake-up|Listens for "Hi Bixby"
+com.samsung.android.bixby.service|caution|Bixby|max|Bixby Service|Needed by other Bixby parts
+com.samsung.android.bixbyvision.framework|caution|Bixby|max|Bixby Vision Framework|Needed by Bixby Vision and text extraction
+com.samsung.android.visionintelligence|caution|Bixby|max|Bixby Vision|Recognises objects with the camera
+com.samsung.systemui.bixby2|caution|Bixby|max|Bixby Screen Control|Lets Bixby control the screen
+com.samsung.android.app.spage|caution|Bixby|max|Samsung Free / News|The page left of the home screen
+
+# ---------------- Ads & Analytics ----------------
+com.samsung.android.rubin.app|caution|Ads & Analytics|max|Customization Service|Collects usage for personal suggestions and ads
+com.samsung.android.knox.analytics.uploader|caution|Ads & Analytics|max|Knox Analytics|Uploads usage statistics
+com.samsung.android.mateagent|caution|Ads & Analytics|max|Galaxy Friends|Accessory promotions
+
+# ---------------- Games ----------------
+com.samsung.android.game.gamehome|caution|Games|max|Gaming Hub|Game launcher
+com.samsung.android.game.gametools|caution|Games|max|Game Booster|The panel shown in games
+com.samsung.android.game.gos|caution|Games|max|Game Optimizing Service|Limits performance and heat in games
+
+# ---------------- Samsung Apps ----------------
+com.sec.android.app.sbrowser|caution|Samsung Apps|max|Samsung Internet|Browser. Install another one first
+com.sec.android.app.samsungapps|caution|Samsung Apps|max|Galaxy Store|Updates Samsung apps
+com.sec.android.app.shealth|caution|Samsung Apps|max|Samsung Health|Needed by Galaxy watches
+com.samsung.ecomm.global|caution|Samsung Apps|max|Samsung Shop|Shopping app
+com.samsung.android.kidsinstaller|caution|Samsung Apps|max|Samsung Kids|Installer for Kids mode
+com.samsung.android.app.watchmanagerstub|caution|Samsung Apps|max|Galaxy Wearable Stub|Needed to pair a Galaxy watch or buds
+com.sec.android.easyMover|caution|Samsung Apps|max|Smart Switch|Moves data from another phone
+com.sec.android.easyMover.Agent|caution|Samsung Apps|max|Smart Switch Agent|Moves data from another phone
+com.samsung.android.app.social|caution|Samsung Apps|max|What's New|Promotions
+com.sec.android.widgetapp.samsungapps|caution|Samsung Apps|max|Galaxy Apps Widget|Store widget
+com.dsi.ant.service.socket|caution|Samsung Apps|max|ANT Radio Service|Only for ANT+ sports sensors
+com.dsi.ant.plugins.antplus|caution|Samsung Apps|max|ANT+ Plugins|Only for ANT+ sports sensors
+com.dsi.ant.server|caution|Samsung Apps|max|ANT HAL Service|Only for ANT+ sports sensors
+com.dsi.ant.sample.acquirechannels|caution|Samsung Apps|max|ANT Sample|Test app for ANT+
+com.sec.enterprise.knox.cloudmdm.smdms|caution|Samsung Apps|max|Knox Enrollment|Only for phones managed by a company

@@ -123,7 +123,7 @@ jobs:
           chmod 0755 bin/debloater bin/nosleep bin/gmsfix bin/battery system/bin/debloater customize.sh service.sh post-fs-data.sh \
             uninstall.sh action.sh META-INF/com/google/android/update-binary
           zip -qr -X "${{ steps.v.outputs.zip }}" META-INF bin data system webroot \
-            module.prop customize.sh service.sh post-fs-data.sh uninstall.sh action.sh
+            module.prop customize.sh service.sh post-fs-data.sh uninstall.sh action.sh LICENSE
           unzip -tq "${{ steps.v.outputs.zip }}"
           unzip -l "${{ steps.v.outputs.zip }}" | tail -n 1
           sha256sum "${{ steps.v.outputs.zip }}" | tee SHA256.txt

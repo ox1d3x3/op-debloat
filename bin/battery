@@ -61,7 +61,19 @@ b_soh()    { v="$(bo battery_soh)"; isnum "$v" && [ "$v" -gt 0 ] && echo "$v"; }
 b_rm()     { v="$(bo battery_rm)" || { v="$(bp charge_counter)" && v=$((v / 1000)); }; isnum "$v" && echo "$v"; }
 b_soc()    { v="$(bp capacity)"; isnum "$v" && echo "$v"; }
 b_t10()    { v="$(bp temp)"; isnum "$v" && echo "$v"; }
-b_ma()     { v="$(bp current_now)"; isnum "$v" || return 1; a="${v#-}"; [ "$a" -gt 20000 ] && v=$((v / 1000)); echo "$v"; }  # OPLUS: mA, negative while charging
+# current_now: ColorOS reports mA, the Android standard is microamps, and some brands use mA too.
+# The unit is learned once: a large value can only be microamps; a small one while the screen
+# is on can only be mA (a lit phone never draws less than 20 mA). Callers use the size, not the sign.
+UNITF="$BD/unit"
+b_ma() {
+  _m="$(bp current_now)"; isnum "$_m" || return 1; a="${_m#-}"
+  if [ -d "$OXB" ]; then u=ma; else u=""; [ -r "$UNITF" ] && read -r u <"$UNITF"; fi
+  if [ "$a" -gt 20000 ]; then [ "$u" = ua ] || [ -d "$OXB" ] || echo ua >"$UNITF"; u=ua
+  elif [ -z "$u" ]; then
+    if [ "$a" -gt 0 ] && screen_on; then u=ma; echo ma >"$UNITF"; else u=ua; fi
+  fi
+  [ "$u" = ua ] && _m=$((_m / 1000)); echo "$_m"
+}
 b_mv()     { v="$(bp voltage_now)"; isnum "$v" || return 1; [ "${v#-}" -gt 100000 ] && v=$((v / 1000)); echo "$v"; }
 b_status() { bp status || echo Unknown; }
 b_plug() {  # from sysfs (cheap); dumpsys only as a last resort

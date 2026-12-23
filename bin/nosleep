@@ -212,16 +212,18 @@ pids_of() {  # pkg -> pids of pkg and pkg:service processes
   done
 }
 
-is_frozen() {  # uid pid
-  f="$CG/uid_$1/pid_$2/cgroup.freeze"
-  [ -f "$f" ] && [ "$(cat "$f" 2>/dev/null)" = 1 ] && return 0
+is_frozen() {  # uid pid; newer Android versions sort apps into apps/ and system/
+  for f in "$CG/uid_$1/pid_$2/cgroup.freeze" "$CG/apps/uid_$1/pid_$2/cgroup.freeze" "$CG/system/uid_$1/pid_$2/cgroup.freeze"; do
+    _z=""; [ -r "$f" ] && read -r _z <"$f"; [ "$_z" = 1 ] && return 0
+  done
   [ -f "$FZ/frozen/cgroup.procs" ] && grep -qx "$2" "$FZ/frozen/cgroup.procs" 2>/dev/null && return 0
   return 1
 }
 
 thaw() {  # uid pid
-  f="$CG/uid_$1/pid_$2/cgroup.freeze"
-  [ -f "$f" ] && echo 0 >"$f" 2>/dev/null
+  for f in "$CG/uid_$1/pid_$2/cgroup.freeze" "$CG/apps/uid_$1/pid_$2/cgroup.freeze" "$CG/system/uid_$1/pid_$2/cgroup.freeze"; do
+    [ -f "$f" ] && echo 0 >"$f" 2>/dev/null
+  done
   [ -f "$FZ/frozen/cgroup.procs" ] && grep -qx "$2" "$FZ/frozen/cgroup.procs" 2>/dev/null \
     && echo "$2" >"$FZ/cgroup.procs" 2>/dev/null
 }

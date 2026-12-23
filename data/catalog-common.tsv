@@ -1,0 +1,37 @@
+# OP Debloater catalog - every Android phone
+# Loaded on all phones that do not run ColorOS or OxygenOS, together with the list of the brand.
+# Format: package|risk|category|profiles|name|description
+#   risk     : caution until it was tested on a real phone, then safe. expert = breaks a feature.
+#   profiles : min, rec, max, gapps (see "common" in profiles.conf), or - for none.
+#              min and rec only take safe apps.
+# Packages that are not installed on a phone are skipped. protected.txt always wins.
+# How to add your phone: CONTRIBUTING.md
+
+# ---------------- Partner stubs ----------------
+com.facebook.appmanager|safe|Partner stubs|min,rec,max|Meta App Manager|Installs and updates Meta apps by itself
+com.facebook.services|safe|Partner stubs|min,rec,max|Meta Services|Background service for preinstalled Meta apps
+com.facebook.system|safe|Partner stubs|min,rec,max|Meta App Installer|Installer stub for Meta apps
+com.netflix.partner.activation|safe|Partner stubs|min,rec,max|Netflix Activation|Partner tracking stub; the Netflix app works without it
+com.android.bookmarkprovider|safe|Partner stubs|rec,max|Bookmark Provider|Old bookmark storage that no current browser uses
+com.android.egg|safe|Partner stubs|rec,max|Android Easter Egg|The hidden game behind the version number
+com.android.traceur|safe|Partner stubs|rec,max|System Tracing|Developer tool for recording traces
+com.google.android.feedback|safe|Partner stubs|rec,max|Market Feedback Agent|Sends crash feedback to app developers
+com.google.mainline.telemetry|safe|Partner stubs|rec,max|Mainline Telemetry|Reports system module versions to Google
+com.microsoft.appmanager|caution|Partner stubs|max|Link to Windows|Connects the phone to a Windows PC
+com.microsoft.skydrive|caution|Partner stubs|max|OneDrive|Microsoft cloud storage
+com.linkedin.android|caution|Partner stubs|max|LinkedIn|Preinstalled on some phones
+com.booking|caution|Partner stubs|max|Booking.com|Preinstalled on some phones
+
+# ---------------- Google ----------------
+com.google.android.apps.tachyon|caution|Google|gapps|Google Meet|Video calls
+com.google.android.apps.youtube.music|caution|Google|gapps|YouTube Music|Music player
+com.google.android.videos|caution|Google|gapps|Google TV|Films and series
+com.google.android.apps.subscriptions.red|caution|Google|gapps|Google One|Cloud storage plans
+com.google.android.apps.docs|caution|Google|gapps|Google Drive|Cloud storage. Some backups use it
+com.google.android.apps.magazines|caution|Google|gapps|Google News|News reader
+com.google.android.apps.podcasts|caution|Google|gapps|Google Podcasts|Discontinued by Google
+com.google.android.apps.chromecast.app|caution|Google|gapps|Google Home|Smart home control
+com.google.android.apps.wellbeing|caution|Google|gapps|Digital Wellbeing|Screen time and Bedtime mode. Its settings page stops working
+com.google.android.apps.bard|caution|Google|gapps|Gemini|AI assistant
+com.google.android.projection.gearhead|caution|Google|gapps|Android Auto|Needed to connect to a car
+com.google.ar.core|caution|Google|gapps|Google Play Services for AR|Needed by AR apps

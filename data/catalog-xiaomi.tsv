@@ -1,0 +1,39 @@
+# OP Debloater catalog - Xiaomi, Redmi and POCO (HyperOS / MIUI)
+# BETA. Collected from public sources, not yet confirmed on a real phone.
+# Format: package|risk|category|profiles|name|description
+#   risk     : caution until it was tested on a real phone, then safe. expert = breaks a feature.
+#   profiles : min, rec, max, gapps (see "common" in profiles.conf), or - for none.
+#              min and rec only take safe apps.
+# Packages that are not installed on a phone are skipped. protected.txt always wins.
+# How to add your phone: CONTRIBUTING.md
+
+# ---------------- Ads & Analytics ----------------
+com.miui.msa.global|caution|Ads & Analytics|max|MSA (Global)|Shows ads inside system apps
+com.miui.systemAdSolution|caution|Ads & Analytics|max|MSA (China)|Shows ads inside system apps
+com.miui.analytics|caution|Ads & Analytics|max|Analytics|Sends usage data to Xiaomi
+com.miui.bugreport|caution|Ads & Analytics|max|Services & Feedback|Bug report form
+com.miui.miservice|caution|Ads & Analytics|max|Services & Feedback|Support and repair app
+
+# ---------------- Stores & Content ----------------
+com.xiaomi.mipicks|caution|Stores & Content|max|GetApps|App store that suggests apps after installs
+com.xiaomi.gamecenter.sdk.service|caution|Stores & Content|max|Game Service|Login and payments for games from the Xiaomi store
+com.xiaomi.migameservice|caution|Stores & Content|max|Game High Energy Moment|Records highlights in games
+com.miui.player|caution|Stores & Content|max|Mi Music|Music player with ads
+com.miui.videoplayer|caution|Stores & Content|max|Mi Video|Video player with ads
+com.mi.globalbrowser|caution|Stores & Content|max|Mi Browser|Browser. Install another one first
+com.miui.yellowpage|caution|Stores & Content|max|Yellow Pages|Number lookup, mostly for China
+com.miui.hybrid|caution|Stores & Content|max|Quick Apps|Runs apps without installing them, mostly for China
+com.miui.personalassistant|caution|Stores & Content|max|App Vault|The page left of the home screen
+com.miui.android.fashiongallery|caution|Stores & Content|max|Wallpaper Carousel|Changing lock screen pictures with content
+
+# ---------------- Xiaomi Apps ----------------
+com.mipay.wallet.id|caution|Xiaomi Apps|max|Mi Pay (ID)|Payments, only in some countries
+com.mipay.wallet.in|caution|Xiaomi Apps|max|Mi Pay (IN)|Payments, only in some countries
+com.xiaomi.payment|caution|Xiaomi Apps|max|Mi Credit|Store payments
+com.miui.cleaner|caution|Xiaomi Apps|max|Cleaner|Storage cleaner
+com.miui.compass|caution|Xiaomi Apps|max|Compass|Compass and level
+com.miui.fm|caution|Xiaomi Apps|max|FM Radio|Only works with wired earphones
+com.miui.notes|caution|Xiaomi Apps|max|Notes|Export your notes first
+com.xiaomi.scanner|caution|Xiaomi Apps|max|Scanner|QR codes and documents
+com.miui.touchassistant|caution|Xiaomi Apps|max|Quick Ball|Floating shortcut button
+cn.wps.moffice_eng.xiaomi.lite|caution|Xiaomi Apps|max|Mi Doc Viewer|Opens Office files
