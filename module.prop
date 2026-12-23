@@ -1,7 +1,7 @@
 id=debloater_systemless_x1
 name=OP Debloater - OverPowered for all Android
-version=v2.0.0
-versionCode=2000
+version=v2.0.1
+versionCode=2010
 author=Ox1d3x3
 description=Status appears here after a reboot: System Watcher, System optimised, debloated apps, No Sleep.
 updateJson=https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/update.json

@@ -1,6 +1,6 @@
 {
-  "version": "v2.0.0",
-  "versionCode": 2000,
-  "zipUrl": "https://github.com/ox1d3x3/op-debloat/releases/download/v2.0.0/OP-Debloater-v2.0.0.zip",
+  "version": "v2.0.1",
+  "versionCode": 2010,
+  "zipUrl": "https://github.com/ox1d3x3/op-debloat/releases/download/v2.0.1/OP-Debloater-v2.0.1.zip",
   "changelog": "https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/update-changelog.md"
 }
