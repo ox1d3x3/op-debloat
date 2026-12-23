@@ -67,7 +67,9 @@ com.oplus.encryption
 com.android.ons
 com.android.mms.service
 com.android.carrierconfig
-com.android.cellbroadcastservice
+# Emergency alerts and emergency information
+*cellbroadcast*
+com.android.emergency
 com.android.localtransport
 com.android.webview
 com.google.android.webview

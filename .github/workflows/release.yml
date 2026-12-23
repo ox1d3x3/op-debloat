@@ -112,7 +112,7 @@ jobs:
           done
           bad="$(grep -hv '^#' data/catalog-cn.tsv data/catalog-glo.tsv | grep . | awk -F'|' 'NF!=6' | head -n 3)"
           [ -z "$bad" ] || fail "catalog lines must have 6 fields: $bad"
-          echo "All checks passed."
+          bash .github/check.sh || fail "scripts or app lists have errors"
         env:
           GH_TOKEN: ${{ github.token }}
 

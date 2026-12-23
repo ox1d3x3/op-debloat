@@ -70,6 +70,9 @@ if [ -s "$BASE/nosleep.tsv" ] || [ -s "$BASE/a11y.keep" ]; then
   sh "$MODDIR/bin/nosleep" start >/dev/null 2>&1
 fi
 
+# --- after a system update: note new system apps and removed apps that came back ---
+sh "$ENG" ota check >/dev/null 2>&1
+
 # --- Optional: re-apply removals that came back (OTA / ROM resets) ---
 if grep -q '^reapply_boot=1' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then
   log "boot: reapply"

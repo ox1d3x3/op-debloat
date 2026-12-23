@@ -57,10 +57,21 @@ conf_get() {
   printf '%s' "$v"
 }
 
+# One writer at a time: the WebUI, the watcher and boot scripts all save settings here.
+conf_lock() {
+  mkdir -p "$BASE/run" 2>/dev/null; _cl=0
+  while ! mkdir "$BASE/run/conf.lock" 2>/dev/null; do
+    _cl=$((_cl + 1)); [ "$_cl" -ge 40 ] && break   # left behind by a killed process
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+}
+conf_unlock() { rmdir "$BASE/run/conf.lock" 2>/dev/null; }
 conf_set() {
   touch "$CONF"
+  conf_lock
   grep -v "^$1=" "$CONF" >"$CONF.$$" 2>/dev/null
   printf '%s=%s\n' "$1" "$2" >>"$CONF.$$" && mv -f "$CONF.$$" "$CONF"
+  conf_unlock
 }
 
 valid_pkg() {
@@ -702,16 +713,16 @@ case "$cmd" in
   log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
   health)       hn="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
                 a="$(grep -c . "$A11Y" 2>/dev/null)"
-                r=0
+                r=0; dn=""
                 if [ "${hn:-0}" -gt 0 ]; then
                   ps_snapshot
                   while IFS="$TAB" read -r p mode uid added; do
-                    [ -n "$p" ] && [ -n "$(pids_of "$p")" ] && r=$((r + 1))
+                    [ -n "$p" ] && { [ -n "$(pids_of "$p")" ] && r=$((r + 1)) || dn="$dn${dn:+,}$p"; }
                   done <"$NSL"
                 fi
                 phase
                 echo "ns_apps=${hn:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}"
-                echo "ns_running=$r"; echo "ns_phase=$PHASE"
+                echo "ns_running=$r"; echo "ns_down=$dn"; echo "ns_phase=$PHASE"
                 ag="$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null)"; echo "ns_agg=${ag:-0}" ;;
   a11y)         cmd_a11y "$@" ;;
   *)            usage ;;

@@ -65,7 +65,7 @@ code { font-family: var(--mono); font-size: .85em; background: var(--surface2); 
 
 /* ---------- top ---------- */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 6px 2px 10px; }
-.logo { width: 42px; height: 42px; border-radius: 13px; object-fit: cover; border: 1px solid var(--line2); }
+.logo { width: 42px; height: 42px; display: block; }
 .brand { flex: 1; min-width: 0; }
 .brand-name { font-weight: 800; font-size: 19px; letter-spacing: -.01em; }
 .brand-sub { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -451,3 +451,8 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 .row + .muted { margin: 8px 0 4px; }
 #dpiFix { margin-bottom: 12px; }
 #dpiState:empty, #animState:empty { display: none; }
+
+/* health check, after a system update */
+#hcList .reqrow > span, #otaRows .reqrow > span { min-width: 0; overflow-wrap: anywhere; }
+#hcList .btn, #otaRows .btn { flex: none; }
+#reportResult { word-break: normal; overflow-wrap: anywhere; }

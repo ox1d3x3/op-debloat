@@ -1,0 +1,23 @@
+name: Check pull request
+
+# Tests the scripts and app lists of a pull request before it is merged.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Take the check itself from main, so a pull request can't change its own test
+        run: |
+          git fetch -q --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+          git show FETCH_HEAD:.github/check.sh > /tmp/check.sh 2>/dev/null && [ -s /tmp/check.sh ] && cp /tmp/check.sh .github/check.sh || true
+      - name: Check scripts and app lists
+        run: bash .github/check.sh
