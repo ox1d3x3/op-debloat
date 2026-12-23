@@ -12,6 +12,8 @@ rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/loc
        "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" \
        "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" "$BASE/run/ai.status" "$BASE/run/features.applied" "$BASE/run/autodex.pid" "$BASE/run/ns.revives" "$BASE/run/a11y.fixes" "$BASE/run/bat.pid" 2>/dev/null
 
+rmdir "$BASE/run/conf.lock" 2>/dev/null
+
 # Boot-loop guard: counts unfinished boots whenever something that changes the boot is on
 conf_on() { grep -qE "^($1)=1" "$BASE/config" 2>/dev/null; }
 if ! grep -q '^bootguard=0' "$BASE/config" 2>/dev/null; then

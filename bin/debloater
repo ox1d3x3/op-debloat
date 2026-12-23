@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.5.0"
+VER="1.6.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -96,27 +96,39 @@ conf_get() {
   printf '%s' "$v"
 }
 
+# One writer at a time: the WebUI, the watcher and boot scripts all save settings here.
+conf_lock() {
+  mkdir -p "$BASE/run" 2>/dev/null; _cl=0
+  while ! mkdir "$BASE/run/conf.lock" 2>/dev/null; do
+    _cl=$((_cl + 1)); [ "$_cl" -ge 40 ] && break   # left behind by a killed process
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+}
+conf_unlock() { rmdir "$BASE/run/conf.lock" 2>/dev/null; }
 conf_set() {
+  conf_lock
   touch "$CONF"
-  # own temp file per process: the watcher and the WebUI may save a setting together
   grep -v "^$1=" "$CONF" >"$CONF.$$" 2>/dev/null
   printf '%s=%s\n' "$1" "$2" >>"$CONF.$$" && mv -f "$CONF.$$" "$CONF"
+  conf_unlock
 }
 
 MODE="$(conf_get mode uninstall)"
 
 # ---------------------------------------------------------------- ROM catalog (COS CN / COS GLO)
-# rom=auto picks cn when the phone's region is China, otherwise glo.
+# rom=auto goes by the installed system, not the hardware: converted phones keep the region
+# code they were sold with (e.g. CN on a China phone that runs a Global build).
 detect_rom() {
+  case "$(getprop ro.oplus.image.system_ext.area 2>/dev/null)" in domestic) echo cn; return ;; ?*) echo glo; return ;; esac
+  case "$(getprop ro.build.display.id 2>/dev/null)" in *"(CN"*) echo cn; return ;; *"(EX"*) echo glo; return ;; esac
   r=""
   for k in ro.vendor.oplus.regionmark ro.oplus.regionmark persist.sys.oplus.region ro.oplus.pipeline.region; do
     r="$(getprop "$k" 2>/dev/null)"; [ -n "$r" ] && break
   done
   case "$r" in
     CN|cn) echo cn; return ;;
-    ?*) echo glo; return ;;
+    *) echo glo ;;
   esac
-  case "$(getprop ro.build.display.id 2>/dev/null)" in *"(CN"*) echo cn ;; *) echo glo ;; esac
 }
 ROM_CFG="$(conf_get rom auto)"
 ROM_AUTO="$(cat "$BASE/run/rom.auto" 2>/dev/null)"
@@ -172,17 +184,23 @@ dyn_protect() {
   # apps that turned-on features depend on
   ai=""
   grep -qE '^ai_(power|cts)=1' "$CONF" 2>/dev/null && ai="com.google.android.googlequicksearchbox com.google.android.apps.bard"
-  for p in $home $ime $ai; do valid_pkg "$p" && DYN_PROTECT="$DYN_PROTECT $p"; done
+  # the phone and SMS apps in use: pick another default first to remove one
+  ROLE_D="$(role_of android.app.role.DIALER)"; ROLE_S="$(role_of android.app.role.SMS)"
+  for p in $home $ime $ROLE_D $ROLE_S $ai; do valid_pkg "$p" && DYN_PROTECT="$DYN_PROTECT $p"; done
 }
 
 is_protected() {
   case " $DYN_PROTECT " in *" $1 "*) return 0 ;; esac
-  [ -f "$PROTECTED" ] || return 1
-  while IFS= read -r line; do
-    case "$line" in ''|'#'*) continue ;; esac
-    # each line is a shell glob (exact, prefix*, *contains*)
-    case "$1" in $line) return 0 ;; esac
-  done <"$PROTECTED"
+  # the module's own list always counts; a catalog update can only add to it
+  for _pf in "$DATA/protected.txt" "$PROTECTED"; do
+    [ -f "$_pf" ] || continue
+    while IFS= read -r line; do
+      case "$line" in ''|'#'*) continue ;; esac
+      # each line is a shell glob (exact, prefix*, *contains*)
+      case "$1" in $line) return 0 ;; esac
+    done <"$_pf"
+    [ "$PROTECTED" = "$DATA/protected.txt" ] && break
+  done
   return 1
 }
 
@@ -595,15 +613,17 @@ cmd_profiles() {
 cmd_webinit() {
   cache
   migrate_legacy
+  dyn_protect
   echo "@INFO"; cmd_info
-  echo "@PROTECT"; dyn_protect; for p in $DYN_PROTECT; do echo "$p"; done
-  grep -v '^#' "$PROTECTED" | grep .
+  echo "@PROTECT"; for p in $DYN_PROTECT; do echo "$p"; done
+  cat "$DATA/protected.txt" "$PROTECTED" 2>/dev/null | grep -v '^#' | grep . | sort -u
   echo "@PROFILES"; grep "^$ROM|" "$PROFILES_CONF" | cut -d'|' -f2-
   echo "@CUSTOM"; cmd_profiles
   echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
   echo "@TRIALS"; cmd_trial_list
+  echo "@OTA"; cmd_ota
   # an "a && b &" list would run in a subshell that keeps the WebUI's stdout open
   if [ -n "$(trial_due)" ]; then setsid nohup sh "$SELF" trial-check </dev/null >/dev/null 2>&1 & fi
   cmd_apps --cached
@@ -832,7 +852,7 @@ cmd_defaults() {
     reapply) [ "$(conf_get google_defaults 0)" = 1 ] && def_apply; return 0 ;;
     *)
       echo "google_defaults=$(conf_get google_defaults 0)"
-      d="$(role_of android.app.role.DIALER)"; m="$(role_of android.app.role.SMS)"
+      d="${ROLE_D:-$(role_of android.app.role.DIALER)}"; m="${ROLE_S:-$(role_of android.app.role.SMS)}"
       echo "def_dialer=$d"; echo "def_sms=$m"
       pkg_ok "$GDIALER" && echo "req_dialer=ok" || echo "req_dialer=$(req_state "$GDIALER")"
       pkg_ok "$GMSG" && echo "req_messages=ok" || echo "req_messages=$(req_state "$GMSG")" ;;
@@ -1761,6 +1781,175 @@ hw_variant() {
   if [ -n "$hv" ] && [ "$hv" != "$ROM_AUTO" ]; then echo "converted=1"; else echo "converted=0"; fi
 }
 
+# ---------------------------------------------------------------- after a system update
+# Remembers the system apps of the current build. When the build changes, the difference
+# is kept as a report for the Home tab until it is dismissed.
+OTAD="$BASE/ota"
+came_back() {  # removed by OP Debloater, but installed and enabled again (needs cache)
+  [ -f "$STATE" ] || return 0
+  while IFS="$TAB" read -r _p _m _o _t; do
+    [ -n "$_p" ] && [ "$_m" != suspended ] && inset "$_p" inst && ! inset "$_p" dis && echo "$_p"
+  done <"$STATE"
+}
+ota_apps() { grep -viE 'overlay|[._]rro([._]|$)'; }   # theme and resource packages are not apps
+cmd_ota() {
+  case "$1" in
+    check)
+      nb="$(build_id)"; [ -n "$nb" ] || return 0
+      ob="$(sed -n 1p "$OTAD/build" 2>/dev/null)"
+      [ "$nb" = "$ob" ] && [ -s "$OTAD/sys" ] && return 0
+      cache
+      [ "$(grep -c . "$RUN/sys")" -ge 50 ] || return 0   # package service not ready: try at the next boot
+      mkdir -p "$OTAD"
+      if [ -n "$ob" ] && [ -s "$OTAD/sys" ]; then
+        {
+          echo "V|$(sed -n 2p "$OTAD/build")|$(gp ro.build.display.id)|$(date +%s)"
+          grep -vxFf "$OTAD/sys" "$RUN/sys" | ota_apps | sed 's/^/N|/'
+          grep -vxFf "$RUN/sys" "$OTAD/sys" | ota_apps | sed 's/^/G|/'
+        } >"$OTAD/report.tmp" && mv -f "$OTAD/report.tmp" "$OTAD/report"
+        o_new="$(grep -c '^N|' "$OTAD/report")"; o_gone="$(grep -c '^G|' "$OTAD/report")"; o_back="$(came_back | grep -c .)"
+        log "system update: $o_new new system app(s), $o_gone gone, $o_back removed app(s) came back"
+        [ "$o_new$o_back" = 00 ] || cmd notification post -S bigtext -t "OP Debloater" opd_ota \
+          "System updated: $o_new new system app(s), $o_back removed app(s) came back. Open OP Debloater to review." </dev/null >/dev/null 2>&1
+      fi
+      cp -f "$RUN/sys" "$OTAD/sys"
+      printf '%s\n%s\n' "$nb" "$(gp ro.build.display.id)" >"$OTAD/build" ;;
+    dismiss) rm -f "$OTAD/report"; echo "OK" ;;
+    *) cat "$OTAD/report" 2>/dev/null; return 0 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- health check
+# Checks every option that is turned on. One line per result:
+#   H|ok, info, warn or bad|title|what was found|fix key (empty = nothing to press)
+hc() { printf 'H|%s|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '|\n' '/ ')" "$4"; }
+rom_name() { [ "$1" = cn ] && echo China || echo Global; }
+
+cmd_check() {
+  [ "$CACHED" = 1 ] || cache
+
+  hx="$(reboot_pending)"
+  [ -n "$hx" ] && hc bad "Reboot required" "A change you made only applies after a reboot." reboot
+
+  if [ "$ROM" != "$ROM_AUTO" ]; then hc warn "App list" "Set to $(rom_name "$ROM"), but this phone runs a $(rom_name "$ROM_AUTO") build." rom
+  else hc ok "App list" "$(rom_name "$ROM"), matches the installed system."; fi
+
+  hx="$(came_back | grep -c .)"; hy=0; [ -f "$STATE" ] && hy="$(grep -c . "$STATE")"
+  if [ "$hx" -gt 0 ]; then hc warn "Removed apps" "$hx of $hy came back." reapply
+  else hc ok "Removed apps" "$hy removed, none came back."; fi
+
+  if [ "$(conf_get bootguard 1)" != 1 ]; then hc warn "Boot-loop guard" "Turned off. A bad removal would not be undone by itself." bootguard
+  elif [ -n "$(find "$BASE" -maxdepth 1 -name 'state.rescue.*' -mtime -7 2>/dev/null | head -n 1)" ]; then
+    hc warn "Boot-loop guard" "It restored your apps after 3 failed boots in the last 7 days." ""
+  else hc ok "Boot-loop guard" "On."; fi
+
+  if optimised_now; then hc ok "App optimisation" "Done for this system build."
+  elif [ "$(conf_get auto_dexopt 1)" != 1 ]; then hc warn "App optimisation" "Not done for this system build. Start it in Tools." ""
+  elif autodex_pid >/dev/null; then hc info "App optimisation" "Waiting for the phone to charge with the screen off." ""
+  else hc warn "App optimisation" "The automatic run is not waiting." autodex; fi
+
+  eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
+  if [ "${ns_apps:-0}" -gt 0 ] || [ "${ns_a11y:-0}" -gt 0 ]; then
+    if [ "$ns_on" != 1 ] && [ "${ns_a11y:-0}" = 0 ]; then hc info "No Sleep" "Turned off." ""
+    elif [ "$ns_healthy" != 1 ]; then hc bad "No Sleep" "The watcher is not running." nosleep
+    elif [ "$ns_on" != 1 ] || [ "$ns_apps" = 0 ]; then hc ok "No Sleep" "The watcher is running."
+    elif [ "$ns_phase" != day ]; then hc ok "No Sleep" "$ns_running of $ns_apps running ($ns_phase)."
+    elif [ "$ns_running" -lt "$ns_apps" ]; then hc warn "No Sleep" "$ns_running of $ns_apps running. Not running: $(echo "$ns_down" | sed 's/,/, /g')" nosleep
+    else hc ok "No Sleep" "All $ns_apps running."; fi
+  fi
+
+  hx="$(applied gms_fail)"; eval "$(gms_status)"
+  if [ "$(conf_get gms_unlock 0)" = 1 ] && ! pending_one gms_unlock; then
+    if [ "$gms_restricted" = 0 ]; then hc ok "GMS restrictions" "Removed."
+    else hc bad "GMS restrictions" "Still active$([ "${hx:-0}" != 0 ] && echo ": this ROM's file could not be patched")." ""; fi
+  fi
+
+  if [ "$(conf_get ai_power 0)" = 1 ] && ! pending_one ai_power; then
+    if ! gsa_installed; then hc bad "Hold power for Gemini" "The Google app is missing. Restore it in Tools." ""
+    elif [ "$(applied ai_fail)" != 0 ]; then hc bad "Hold power for Gemini" "This ROM's file could not be patched." ""
+    elif [ "$(role_holder)" != "$GSA" ]; then hc warn "Hold power for Gemini" "Google is no longer the default assistant." ai
+    else hc ok "Hold power for Gemini" "Working."; fi
+  fi
+  if [ "$(conf_get ai_cts 0)" = 1 ]; then
+    if [ "$(ssget circle_to_search_enable_navi)" = 0 ]; then hc warn "Circle to Search" "The system switch was turned off." ai
+    else hc ok "Circle to Search" "On."; fi
+  fi
+
+  if [ "$(conf_get net_global 0)" = 1 ]; then
+    case "$(cmd_net status)" in *net_ok=1*) hc ok "Global connection check" "Set." ;; *) hc warn "Global connection check" "The ROM changed it back." net ;; esac
+  fi
+  if [ "$(conf_get google_defaults 0)" = 1 ]; then
+    hx=""
+    pkg_ok "$GDIALER" && [ "$(role_of android.app.role.DIALER)" != "$GDIALER" ] && hx="Phone"
+    pkg_ok "$GMSG" && [ "$(role_of android.app.role.SMS)" != "$GMSG" ] && hx="${hx:+$hx and }Messages"
+    [ -z "$hx" ] && hc ok "Google default apps" "Set." || hc warn "Google default apps" "Google $hx is not the default any more." defaults
+  fi
+
+  if [ "$(conf_get dpi_keep 0)" = 1 ]; then
+    hx="$(conf_get dpi_sw "")"
+    if ! disp_read; then hc warn "Preserve DPI" "Could not read the display size." ""
+    elif [ "$SW_NOW" = "$hx" ] || [ "$DPI_NOW" = "$((PXW * 160 / ${hx:-411}))" ]; then hc ok "Preserve DPI" "$hx dp."
+    else hc warn "Preserve DPI" "Saved $hx dp, but the display is at $SW_NOW dp." display; fi
+  fi
+  if [ "$(conf_get anim_fast 0)" = 1 ]; then
+    hx=ok; for k in $ANIM_KEYS; do [ "$(sget "$k")" = 0.5 ] || hx=warn; done
+    [ "$hx" = ok ] && hc ok "Animation Enhance" "0.5x." || hc warn "Animation Enhance" "The animation scales were changed." anim
+  fi
+
+  if [ "$(conf_get batt_log 1)" = 1 ]; then
+    case "$(sh "$SELFDIR/battery" status 2>/dev/null)" in *running=1*|running*) hc ok "Battery logger" "Running." ;; *) hc warn "Battery logger" "Not running." battery ;; esac
+  fi
+
+  if [ "$(sget private_dns_mode)" = hostname ]; then
+    hx="$(sget private_dns_specifier)"
+    # the name is looked up through this very server, so an answer proves it works
+    if ping -c 1 -W 3 "$hx" </dev/null >/dev/null 2>&1; then hc ok "Private DNS" "The server answers."
+    else hc info "Private DNS" "No answer from the server. If pages don't load, set Private DNS to Automatic in Tools." ""; fi
+  fi
+
+  hx="$(df -k /data 2>/dev/null | tail -n 1 | awk '{print $(NF-2)}')"
+  case "$hx" in ''|*[!0-9]*) ;; *)
+    if [ "$hx" -lt 1048576 ]; then hc warn "Storage" "Less than 1 GB free. App backups and optimisation may fail." ""
+    else hc ok "Storage" "$((hx / 1048576)) GB free."; fi ;;
+  esac
+}
+
+cmd_fix() {
+  case "$1" in
+    rom)       conf_set rom auto ;;
+    bootguard) conf_set bootguard 1 ;;
+    autodex)   cmd_autodex start >/dev/null ;;
+    nosleep)   sh "$SELFDIR/nosleep" stop </dev/null >/dev/null 2>&1; sh "$SELFDIR/nosleep" start </dev/null >/dev/null 2>&1 ;;
+    ai)        cmd_ai reapply ;;
+    net)       cmd_net reapply ;;
+    defaults)  cmd_defaults reapply ;;
+    display)   disp_reapply ;;
+    anim)      anim_apply force ;;
+    battery)   sh "$SELFDIR/battery" start </dev/null >/dev/null 2>&1 ;;
+    *)         die "Unknown fix: $1" ;;
+  esac
+  log "health check: fixed $1"; echo "OK"
+}
+
+cmd_report() {  # one text file to attach to a bug report
+  cache; udir_init
+  rf="$UDIR/exports/op-debloat-report_$(safe_name "$(gp ro.product.model)")_$(date +%Y%m%d-%H%M%S).txt"
+  rh="$(sget private_dns_specifier)"; [ "$rh" = null ] && rh=""
+  {
+    echo "OP Debloater report, $(date '+%Y-%m-%d %H:%M')"
+    echo; echo "== Health check"; cmd_check | cut -d'|' -f2-4
+    echo; echo "== Phone and settings"; cmd_info
+    echo; echo "== Config"; cat "$CONF" 2>/dev/null
+    echo; echo "== Removed apps"; cat "$STATE" 2>/dev/null
+    echo; echo "== No Sleep apps"; cut -f1-3 "$BASE/nosleep.tsv" 2>/dev/null
+    echo; echo "== Log"; tail -n 200 "$LOGF" 2>/dev/null
+    echo; echo "== No Sleep log"; tail -n 100 "$BASE/logs/nosleep.log" 2>/dev/null
+  } | if [ -n "$rh" ]; then sed "s/$(re_esc "$rh")/(private DNS host)/g"; else cat; fi >"$rf"   # it can hold a personal id
+  fix_media "$rf"
+  cp -f "$rf" "$UROOT/Download/" 2>/dev/null && fix_media "$UROOT/Download/${rf##*/}"
+  echo "FILE $rf"
+}
+
 cmd_dexopt_cancel() {
   out="$(cmd package cancel-bg-dexopt-job </dev/null 2>&1 | cat)"
   log "dexopt cancel requested ${out:+($out)}"
@@ -1914,6 +2103,9 @@ Usage: debloater [command] [args]
   defaults on|off              Google Phone and Messages as default apps
   battery report|now|apps      battery health, live readings, battery use per app
   battery clear                clear the battery history
+  check                        health check: tests every option that is turned on
+  report                       save a report file for troubleshooting
+  ota                          what the last system update added and removed
   display sw N                 set the smallest width in dp (as in Developer options)
   display reset                back to the default display size
   display keep on|off          Preserve DPI: keep the current smallest width after a restart
@@ -1986,6 +2178,10 @@ case "$c" in
   battery|bat)     exec sh "$SELFDIR/battery" "$@" ;;
   setup-show)      cmd_setup_show "$1" ;;
   setup-import)    cmd_setup_import "$@" ;;
+  check)           cmd_check ;;
+  fix)             cmd_fix "$1" ;;
+  report)          cmd_report ;;
+  ota)             cmd_ota "$1" ;;
   pending)         echo "reboot_pending=$(reboot_pending)" ;;
   reboot)          log "reboot requested"; sync; svc power reboot </dev/null >/dev/null 2>&1 || reboot ;;
   nosleep|ns)      exec sh "$SELFDIR/nosleep" "$@" ;;

@@ -27,7 +27,7 @@
 - **Everything is reversible.**
   - System apps come back with `install-existing`.
   - Non-system apps get an **APK backup** before they are uninstalled, so they can be reinstalled later.
-- **Two preload catalogs: COS CN and COS GLO.** The right one is picked from the phone's region, and you can switch it on the Profiles tab.
+- **Two preload catalogs: COS CN and COS GLO.** The right one is picked from the installed system (converted phones included), and you can switch it on the Profiles tab.
   - **COS CN:** *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem*, *Google Extras*.
   - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
   - Plus your own profiles saved from any selection.
@@ -45,6 +45,8 @@
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
 - **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
+- **Health check and report.** Tests every option you turned on, offers fixes, and saves one report file for troubleshooting.
+- **After a system update.** Shows removed apps that came back, new system apps and apps that are gone.
 - **Display and animation.** Preserve DPI keeps your smallest width after a restart on ROMs that reset it; Animation Enhance sets all animation scales to 0.5x. No Developer options needed.
 - **AI and gestures.**
   - *Hold power for Gemini:* long-press power opens Gemini instead of Breeno, using ColorOS's own Gemini path (no LSPosed). Systemless; originals restored when turned off.
@@ -136,6 +138,8 @@ debloater defaults on           Google Phone and Messages as default apps
 debloater ai req                Google apps the AI features need, and their state
 debloater ai power on           hold power for Gemini instead of Breeno (reboot to apply)
 debloater ai cts on|off         Circle to Search on the gesture bar
+debloater check                 health check of every option that is on
+debloater report                save a report file for troubleshooting
 debloater display sw 480        set the smallest width (dp); "display reset" for the default
 debloater display keep on|off   Preserve DPI: keep it after a restart
 debloater display anim on|off   Animation Enhance: animation scales at 0.5x

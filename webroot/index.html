@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
-  <link rel="stylesheet" href="style.css?v=1500" />
+  <link rel="icon" href="logo.svg" />
+  <link rel="stylesheet" href="style.css?v=1600" />
 </head>
 <body>
   <div class="app" id="app">
 
     <header class="topbar">
-      <img class="logo" src="logo.png" alt="" />
+      <img class="logo" src="logo.svg?v=1600" alt="" />
       <div class="brand">
         <div class="brand-name">OP Debloater</div>
         <div class="brand-sub" id="subline">ColorOS · OxygenOS</div>
@@ -52,6 +53,13 @@
           </button>
         </div>
 
+        <div class="card" id="otaCard" hidden>
+          <div class="card-title">System updated</div>
+          <p class="muted" id="otaSub"></p>
+          <div id="otaRows" class="reqlist"></div>
+          <div class="btnrow"><button class="btn" id="btnOtaDone">Dismiss</button></div>
+        </div>
+
         <div class="card" id="trialCard" hidden>
           <div class="card-title">On trial</div>
           <p class="muted">These apps are disabled for now. When the trial ends they're uninstalled; restore any that you missed.</p>
@@ -74,6 +82,14 @@
               <b>Restore everything</b><span>Bring back all apps OP Debloater removed</span>
             </button>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Health check</div>
+          <p class="muted" id="hcSub">Tests every option you have turned on and offers a fix where there is one.</p>
+          <div id="hcList" class="reqlist" hidden></div>
+          <div class="btnrow"><button class="btn primary" id="btnCheck">Run health check</button><button class="btn" id="btnReport">Save report</button></div>
+          <div id="reportResult" class="result" hidden></div>
         </div>
 
         <div class="card">
@@ -460,6 +476,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=1500"></script>
+  <script type="module" src="app.js?v=1600"></script>
 </body>
 </html>

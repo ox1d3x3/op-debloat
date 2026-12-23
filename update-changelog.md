@@ -1,23 +1,20 @@
-## v1.5.0 - Preserve DPI, Animation Enhance, full audit
+## v1.6.0 - Health check, update report, new logo
 
-### New: Tools > Display and animation
-- **Preserve DPI.** Keeps your smallest width after a restart, for ROMs that put it back to the default. It is set early in the boot and checked for one minute.
-- **Set the smallest width** from the module, or go back to the default.
-- **Animation Enhance.** Sets all three animation scales to 0.5x and keeps them after a restart. Turning it off brings the previous scales back.
-- Developer options can stay off. Both options are part of the full setup backup.
-- Terminal: `debloater display sw 480`, `display keep on`, `display anim on`, `display reset`.
+### New
+- **Health check** (Home). Tests every option you have turned on, says what is wrong and offers a fix where there is one.
+- **Save report.** One text file with the health check, settings, app lists and logs, for troubleshooting. Your private DNS address is left out.
+- **System updated** card. After an OTA it shows which removed apps came back, which system apps are new and which are gone. Apps in the bloat list can be removed from there.
+- **New logo**, also used as the shortcut icon in managers that support it.
+- Terminal: `debloater check`, `debloater report`, `debloater ota`.
 
 ### Fixed
-- Re-apply after an OTA could uninstall apps you had only disabled. It now uses the original method.
-- An app on trial that you turned back on in Settings was still uninstalled when the trial ended. It is now kept.
-- Importing a setup now uses the imported removal method straight away, and starts or stops the battery logger to match.
-- The WebUI could open slowly while a finished trial was being processed.
-- The boot-loop guard also covers hidden system features and Preserve DPI. After 3 failed boots it turns them off.
-- Battery life figures no longer mix two discharges when the phone was charged while switched off.
-- No Sleep handles reinstalled apps correctly and stops trying to start apps that are no longer installed.
-- Two tasks starting at the same moment can no longer run together or overwrite each other's settings.
+- **Converted phones now get the right app list.** Auto goes by the installed system instead of the hardware region, so a China phone on a Global build uses the Global list. If you chose a list by hand, your choice stays.
+- **The built-in protected list always applies.** A catalog update can only add to it.
+- **Settings saved at the same moment** no longer cancel each other out. v1.5.0 only fixed part of this.
 
-### Faster and lighter
-- The watcher and battery logger start fewer processes per check, and the watcher asks Android for the screen state less often.
-- The WebUI reads settings and app states in fewer calls.
-- The Global catalog has 8 more ColorOS 17 apps.
+### Safer
+- The phone and SMS apps you use as defaults can't be removed until you pick another default.
+- Emergency alerts and emergency information are protected.
+
+### Lighter
+- The download drops from 358 KB to about 140 KB.

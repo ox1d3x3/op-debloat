@@ -1,7 +1,9 @@
 id=debloater_systemless_x1
 name=OP Debloater - ColorOS and OxygenOS
-version=v1.5.0
-versionCode=1500
+version=v1.6.0
+versionCode=1600
 author=Ox1d3x3
 description=Status appears here after a reboot: System Watcher, System optimised, GMS restrictions, debloated apps.
 updateJson=https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/update.json
+webuiIcon=webroot/icon.png
+actionIcon=webroot/icon.png

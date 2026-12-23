@@ -1,7 +1,7 @@
 // OP Debloater WebUI — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -104,6 +104,13 @@ function applyInit(sec) {
     const [, pkg, end, start, method] = l.split("|");
     return { pkg, end: +end, start: +start, method };
   });
+  S.ota = null;
+  for (const l of sec.OTA || []) {
+    const [k, a, b, t] = l.split("|");
+    if (k === "V") S.ota = { from: a, to: b, t: Number(t) || 0, added: [], gone: [] };
+    else if (S.ota && k === "N") S.ota.added.push(a);
+    else if (S.ota && k === "G") S.ota.gone.push(a);
+  }
   S.protect = { exact: new Set(), globs: [] };
   for (const l of sec.PROTECT || []) {
     if (l.includes("*")) S.protect.globs.push(new RegExp("^" + l.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$"));
@@ -387,8 +394,82 @@ function renderTrials() {
   }).join("");
 }
 
+// What the last system update changed. "Came back" is live: it shrinks as apps are removed again.
+function otaLists() {
+  const known = S.ota.added.map((p) => S.apps.get(p)).filter(Boolean);
+  return { known, bloat: known.filter(isBloat), back: [...S.apps.values()].filter((a) => a.mine && a.status === "active") };
+}
+function renderOta() {
+  $("#otaCard").hidden = !S.ota;
+  if (!S.ota) return;
+  const { bloat, back } = otaLists(), o = S.ota;
+  $("#otaSub").textContent = o.from && o.from !== o.to ? `${o.from} to ${o.to}` : o.to;
+  const row = (title, sub, act, btn, cls = "") => `<div class="reqrow"><span><b>${title}</b><small>${sub}</small></span>${act ? `<button class="btn sm ${cls}" data-ota="${act}">${btn}</button>` : ""}</div>`;
+  const cnt = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  $("#otaRows").innerHTML =
+    row(cnt(back.length, "removed app came back", "removed apps came back"), back.length ? esc(back.slice(0, 3).map(label).join(", ")) + (back.length > 3 ? "…" : "") : "Nothing to do", back.length ? "again" : "", "Remove again", "primary") +
+    row(cnt(o.added.length, "new system app", "new system apps"), bloat.length ? `${bloat.length} in the bloat list` : "None in the bloat list", o.added.length ? "new" : "", "View") +
+    row(cnt(o.gone.length, "system app gone", "system apps gone"), "Taken out by the update", o.gone.length ? "gone" : "", "View");
+}
+function otaAction(act) {
+  if (act === "again") return runJob("Re-apply after OTA", ["reapply"]);
+  const { bloat } = otaLists();
+  const pkgs = act === "new" ? S.ota.added : S.ota.gone;
+  const name = (p) => { const a = S.apps.get(p); return a ? label(a) : S.catalog.get(p)?.name || KNOWN_NAMES[p] || p.split(".").pop(); };
+  modal({
+    title: act === "new" ? "New system apps" : "System apps gone",
+    body: `<div class="reqlist">${pkgs.map((p) => `<div class="reqrow"><span><b>${esc(name(p))}</b><small>${esc(p)}</small></span>${act === "new" && bloat.some((a) => a.pkg === p) ? `<span class="st bad">bloat</span>` : ""}</div>`).join("")}</div>`,
+    buttons: act === "new" && bloat.length
+      ? [{ label: "Close" }, { label: `Remove ${bloat.length} bloat app${bloat.length === 1 ? "" : "s"}`, cls: "danger", onClick: () => confirmRemove(bloat.map((a) => a.pkg)) }]
+      : [{ label: "Close" }],
+  });
+}
+
+// ------------------------------------------------------------------ health check
+const HC_MARK = { ok: "✅", info: "ℹ️", warn: "⚠️", bad: "⛔" };
+async function runCheck() {
+  const b = $("#btnCheck");
+  b.disabled = true; b.textContent = "Checking…";
+  const r = await eng(["check"]);
+  b.disabled = false; b.textContent = "Run again";
+  const order = { bad: 0, warn: 1, info: 2, ok: 3 };
+  const rows = r.stdout.split("\n").filter((l) => l.startsWith("H|")).map((l) => { const [, st, title, text, fix] = l.trim().split("|"); return { st, title, text, fix }; })
+    .sort((x, y) => order[x.st] - order[y.st]);
+  if (!rows.length) return toast("The check did not finish. Try again.");
+  const n = rows.filter((x) => x.st === "bad" || x.st === "warn").length;
+  $("#hcSub").textContent = n ? `${n} thing${n === 1 ? " needs" : "s need"} attention.` : `All ${rows.length} checks look good.`;
+  $("#hcList").hidden = false;
+  $("#hcList").innerHTML = rows.map((x) => `<div class="reqrow"><span><b>${HC_MARK[x.st] || ""} ${esc(x.title)}</b><small>${esc(x.text)}</small></span>${x.fix ? `<button class="btn sm primary" data-fix="${esc(x.fix)}">${x.fix === "reboot" ? "Reboot" : x.fix === "reapply" ? "Remove again" : "Fix"}</button>` : ""}</div>`).join("");
+}
+async function hcFix(key, btn) {
+  if (key === "reboot") return askReboot("Reboot required", "Your change applies after a reboot.");
+  if (key === "reapply") return runJob("Re-apply after OTA", ["reapply"]);
+  btn.disabled = true; btn.textContent = "Fixing…";
+  if (key === "display") rememberView();
+  const r = await eng(["fix", key]);
+  if (!r.stdout.includes("OK")) toast((r.stdout + r.stderr).replace(/^E\t|^\[!\]\s*/m, "").trim() || "Could not fix it");
+  if (key === "nosleep") await new Promise((z) => setTimeout(z, 4000));   // give the watcher a moment to start the apps
+  await reload(false);
+  await runCheck();
+}
+function wireHealth() {
+  $("#btnCheck").onclick = runCheck;
+  $("#hcList").onclick = (e) => { const b = e.target.closest("[data-fix]"); if (b) hcFix(b.dataset.fix, b); };
+  $("#btnReport").onclick = async () => {
+    const b = $("#btnReport"); b.disabled = true;
+    const r = await eng(["report"]);
+    b.disabled = false;
+    const f = (/^FILE (.*)$/m.exec(r.stdout) || [])[1], box = $("#reportResult");
+    box.hidden = false;
+    box.innerHTML = f ? `Saved to <code>${esc(f)}</code> and Download. It holds your phone model, settings, app lists and logs. Your private DNS address is left out.` : "Could not save the report.";
+  };
+  $("#otaRows").onclick = (e) => { const b = e.target.closest("[data-ota]"); if (b) otaAction(b.dataset.ota); };
+  $("#btnOtaDone").onclick = () => { S.ota = null; renderOta(); eng(["ota", "dismiss"]); };
+}
+
 function renderHome() {
   renderStatus();
+  renderOta();
   renderTrials();
   const apps = [...S.apps.values()];
   $("#stMine").textContent = apps.filter((a) => a.mine).length;
@@ -517,7 +598,7 @@ function renderProfiles() {
   const i = S.info;
   const name = (r) => (r === "cn" ? "COS CN (China)" : "COS GLO (Global / OxygenOS)");
   $("#romSub").textContent = i.catalog_setting === "auto" || !i.catalog_setting
-    ? `${name(i.catalog)} · auto-detected from region ${i.region || "?"}`
+    ? `${name(i.catalog)} · picked automatically for the installed system`
     : `${name(i.catalog)} · set manually (this phone looks ${i.catalog_auto === "cn" ? "CN" : "Global"})`;
   for (const b of $$("#segRom button")) b.classList.toggle("on", b.dataset.v === (i.catalog_setting || "auto"));
   renderCatalog();
@@ -1543,6 +1624,7 @@ function wire() {
   };
 
   wireDisplay();
+  wireHealth();
 
   // no sleep
   wireNoSleep();
