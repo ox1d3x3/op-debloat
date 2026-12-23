@@ -1,7 +1,7 @@
 // OP Debloater WebUI — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "1.6.1";
+const VERSION = "2.0.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -126,6 +126,7 @@ function applyInit(sec) {
   for (const l of sec.PROFILES || []) {
     const [id, name, desc] = l.split("|");
     const pkgs = new Set([...S.catalog.values()].filter((c) => c.profs.includes(id)).map((c) => c.pkg));
+    if (!pkgs.size) continue;   // e.g. no confirmed apps for this brand yet
     S.profiles.push({ id, name, desc, pkgs, kind: "builtin" });
   }
   for (const l of sec.CUSTOM || []) {
@@ -301,6 +302,7 @@ function go(view) {
   window.scrollTo({ top: 0 });
 }
 
+const isOplus = () => S.info.family !== "other" && (!S.info.family || S.info.family === "oplus");
 // options that only apply at boot: the engine compares the config with what this boot applied
 const PENDING_NAMES = { gms_unlock: "Remove CN GMS restrictions", ai_power: "Hold power for Gemini" };
 function pendingList() { return (S.info.reboot_pending || "").split(",").filter(Boolean); }
@@ -339,11 +341,11 @@ function renderAll() {
 // ------------------------------------------------------------------ header / home
 function renderHeader() {
   const i = S.info;
-  $("#subline").textContent = `v${VERSION} · ${i.rom || "ColorOS"} · Android ${i.android || "?"}`;
+  $("#subline").textContent = `v${VERSION} · ${i.rom || "Android"} · Android ${i.android || "?"}`;
   const chip = (k, v) => (v ? `<span class="chip"><b>${esc(k)}</b>${esc(v)}</span>` : "");
   $("#devChips").innerHTML =
     chip("Device", i.model) + chip("ROM", i.rom) + chip("Region", i.region !== "?" ? i.region : "") +
-    chip("Android", i.android) + (i.converted === "1" ? chip("Hardware", i.hw_variant === "cn" ? "China model" : "Global model") : "") + chip("Catalog", i.catalog === "cn" ? "COS CN" : "COS GLO") + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
+    chip("Android", i.android) + (i.converted === "1" ? chip("Hardware", i.hw_variant === "cn" ? "China model" : "Global model") : "") + chip("App list", i.catalog_name) + chip("Root", i.root) + chip("Mode", i.mode === "disable" ? "disable" : "uninstall → disable");
   $("#aboutVer").textContent = "v" + VERSION;
   $("#expDir").textContent = (i.userdir || "/sdcard/debloater") + "/exports";
   $("#impDir").textContent = (i.userdir || "/sdcard/debloater") + "/import";
@@ -374,6 +376,7 @@ function renderStatus() {
   }
   if (i.optimised === "1") put("#stOpt", "ok", "✅ This build");
   else put("#stOpt", "bad", "⛔ Run Optimise apps");
+  $("#rowGms").hidden = !isOplus();
   const gR = i.gms_restricted, gOn = i.gms_unlock === "1";
   if (gR === "0") put("#stGms", "ok", gOn ? "✅ Removed" : "✅ None");
   else if (gR === "1") put("#stGms", "bad", gOn ? "⛔ Reboot to remove" : "⛔ Active");
@@ -423,6 +426,46 @@ function otaAction(act) {
       ? [{ label: "Close" }, { label: `Remove ${bloat.length} bloat app${bloat.length === 1 ? "" : "s"}`, cls: "danger", onClick: () => confirmRemove(bloat.map((a) => a.pkg)) }]
       : [{ label: "Close" }],
   });
+}
+
+// ------------------------------------------------------------------ share this phone's apps
+const REPO = "https://github.com/ox1d3x3/op-debloat";
+async function makeShare() {
+  const i = S.info, b = $("#btnShareMake"), box = $("#shareResult");
+  b.disabled = true;
+  const clean = (s) => String(s || "").replace(/[|\r\n\t]+/g, " ").trim().slice(0, 60);
+  const sys = [...S.apps.values()].filter((a) => a.sys && !a.prot && !a.cat && !/overlay|[._]rro([._]|$)/i.test(a.pkg)).sort((x, y) => x.pkg.localeCompare(y.pkg));
+  const done = sys.filter((a) => a.mine && isOff(a)), rest = sys.filter((a) => !done.includes(a));
+  const known = [...S.apps.values()].filter((a) => a.sys && a.cat && a.mine && isOff(a)).map((a) => a.pkg).sort();
+  const phone = clean(`${i.brand} ${i.model}`), rom = clean(`${i.rom}, Android ${i.android}`);
+  const text = [
+    `# OP Debloater phone report`, `# Phone : ${phone}`, `# System: ${rom}`, `# Build : ${clean(i.build)}`, `# List  : ${i.catalog_files}`, "",
+    `# --- 1. Removed on this phone and not in the list yet (${done.length})`,
+    `# Please replace "What it does" before you submit. Move the risk to safe only after a few days without problems.`,
+    ...done.map((a) => `${a.pkg}|caution|Unsorted|max|${clean(label(a))}|What it does`), "",
+    `# --- 2. In the list already and removed on this phone (${known.length}): confirms that they can go`,
+    ...known.map((p) => `# ok ${p}`), "",
+    `# --- 3. Other system apps on this phone (${rest.length})`,
+    ...rest.map((a) => `# ${a.pkg}  ${clean(label(a))}`), "",
+  ].join("\n");
+  const f = `op-debloat-apps_${String(i.model || "phone").replace(/[^A-Za-z0-9_-]+/g, "_")}.txt`;
+  const dir = (i.userdir || "/sdcard/debloater") + "/exports";
+  const ok = await putFile(`${dir}/${f}`, text);
+  if (ok) await exec(`cp -f ${q(dir + "/" + f)} /sdcard/Download/ 2>/dev/null; true`);
+  b.disabled = false;
+  box.hidden = false;
+  box.innerHTML = ok
+    ? `Saved to <code>${esc(dir + "/" + f)}</code> and Download: ${done.length} new tested app${done.length === 1 ? "" : "s"}, ${known.length} confirmed, ${rest.length} other system apps. Open it once to check it, then attach it on GitHub.`
+    : "Could not save the file.";
+  $("#btnShareOpen").hidden = !ok;
+  S.shareUrl = `${REPO}/issues/new?template=phone-apps.yml&title=${encodeURIComponent("[Phone] " + phone)}&phone=${encodeURIComponent(phone)}&system=${encodeURIComponent(rom)}`;
+}
+function wireShare() {
+  $("#btnShareMake").onclick = makeShare;
+  $("#btnShareOpen").onclick = async () => {
+    const r = await eng(["open-repo", S.shareUrl]);
+    if (!r.stdout.includes("OK")) toast("No browser found. Open github.com/ox1d3x3/op-debloat/issues");
+  };
 }
 
 // ------------------------------------------------------------------ health check
@@ -597,7 +640,10 @@ function profStats(p) {
 function renderProfiles() {
   const i = S.info;
   const name = (r) => (r === "cn" ? "COS CN (China)" : "COS GLO (Global / OxygenOS)");
-  $("#romSub").textContent = i.catalog_setting === "auto" || !i.catalog_setting
+  $("#segRom").hidden = !isOplus();
+  $("#romSub").textContent = !isOplus()
+    ? ((i.catalog_files || "").trim().includes(" ") ? `${i.catalog_name} · community list (beta) · review before you remove` : `No list for this phone yet. The apps found on every Android phone are listed; remove others by hand on the Apps tab.`)
+    : i.catalog_setting === "auto" || !i.catalog_setting
     ? `${name(i.catalog)} · picked automatically for the installed system`
     : `${name(i.catalog)} · set manually (this phone looks ${i.catalog_auto === "cn" ? "CN" : "Global"})`;
   for (const b of $$("#segRom button")) b.classList.toggle("on", b.dataset.v === (i.catalog_setting || "auto"));
@@ -936,7 +982,8 @@ async function scanImports() {
 
 // ------------------------------------------------------------------ catalog updates from GitHub
 const CAT_URL = "https://raw.githubusercontent.com/ox1d3x3/op-debloat/main/data/";
-const CAT_FILES = ["catalog-cn.tsv", "catalog-glo.tsv", "profiles.conf", "protected.txt"];
+// the lists this phone uses, plus profiles and the protected list
+const catFiles = () => [...(S.info.catalog_files || "").trim().split(/\s+/).filter((f) => /^catalog-[a-z]+\.tsv$/.test(f)), "profiles.conf", "protected.txt"];
 const CAT_DIR = "/data/adb/op-debloat/run/catup";
 function renderCatalog() {
   const i = S.info;
@@ -950,20 +997,20 @@ async function checkCatalog(manual) {
   const btn = $("#btnCatCheck");
   if (manual) { btn.disabled = true; btn.textContent = "Checking…"; }
   try {
-    const files = {};
+    const files = {}, CAT_FILES = catFiles();
     for (const f of CAT_FILES) {
       const res = await fetch(CAT_URL + f + "?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) throw new Error(f + ": HTTP " + res.status);
       files[f] = await res.text();
     }
-    await exec(`mkdir -p ${q(CAT_DIR)}`);
+    await exec(`rm -rf ${q(CAT_DIR)}; mkdir -p ${q(CAT_DIR)}`);
     for (const f of CAT_FILES) if (!(await putFile(`${CAT_DIR}/${f}`, files[f]))) throw new Error("could not save " + f);
     const r = await eng(["catalog-install", CAT_DIR]);
     try { localStorage.setItem("opd.catcheck", String(Date.now())); } catch {}
     if (!r.stdout.includes("OK")) throw new Error((r.stdout + r.stderr).replace(/^E\t|^\[!\]\s*/m, "").trim());
-    const m = /new_cn=(\d+) new_glo=(\d+)/.exec(r.stdout);
+    const m = /new=(\d+)/.exec(r.stdout);
     if (r.stdout.includes("updated")) {
-      const n = m ? Number(S.info.catalog === "cn" ? m[1] : m[2]) : 0;
+      const n = m ? Number(m[1]) : 0;
       toast(n ? `Catalog updated: ${n} new app${n === 1 ? "" : "s"}` : "Catalog updated");
       await reload(false);
     } else if (manual) toast("The catalog is up to date");
@@ -1224,7 +1271,7 @@ function renderBatHabits() {
   const pen = 20 * full + 25 * hot + 15 * deep + 10 * night + (bnum(S.bat.g.deep) > 30 ? 5 : 0);
   const score = Math.max(0, Math.round(100 - pen));
   const tips = [];
-  if (full > 0.5) tips.push(`${Math.round(full * 100)}% of charges go to 95% or more. Stopping around 80–90% (ColorOS battery protection or smart charging) slows wear the most.`);
+  if (full > 0.5) tips.push(`${Math.round(full * 100)}% of charges go to 95% or more. Stopping around 80–90% (battery protection or smart charging in Settings) slows wear the most.`);
   if (hot > 0.2) tips.push(`${Math.round(hot * 100)}% of charges reach 40°C or more. Avoid gaming, navigation or a thick case while charging.`);
   if (deep > 0.2) tips.push(`${Math.round(deep * 100)}% of charges start at 10% or less. Plugging in a bit earlier is gentler on the cell.`);
   if (night > 0.3) tips.push("Long overnight charges keep the battery at 100% for hours. Turn on optimised or smart charging.");
@@ -1336,7 +1383,7 @@ async function showSetupPreview(path) {
   const other = kv.device && kv.device !== kv.this_device;
   const otherRom = kv.rom && kv.rom !== kv.this_rom;
   const body = document.createElement("div");
-  body.innerHTML = `<p class="muted">Made on <b>${esc(kv.device || "?")}</b> (${kv.rom === "cn" ? "COS CN" : "COS GLO"}) · ${esc((kv.created || "").replace("T", " ").slice(0, 16))} · v${esc(kv.app_version || "?")}</p>
+  body.innerHTML = `<p class="muted">Made on <b>${esc(kv.device || "?")}</b> (${esc({ cn: "COS CN", glo: "COS GLO" }[kv.rom] || kv.rom || "?")}) · ${esc((kv.created || "").replace("T", " ").slice(0, 16))} · v${esc(kv.app_version || "?")}</p>
     ${other || otherRom ? `<div class="warn caution">${other ? "This file is from another phone. " : ""}${otherRom ? "It was made on a different ROM catalog. " : ""}Apps that aren't on this phone are skipped.</div>` : ""}
     ${sec("settings", `Settings (${set.length})`, set.map(([k, v]) => `${esc(SETUP_LABELS[k] || k)}: ${esc(val(k, v))}`).join(" · ") || "none", set.length)}
     ${sec("dns", "Private DNS", esc(dnsTxt), Object.keys(dns).length)}
@@ -1487,6 +1534,11 @@ function renderTools() {
     : i.ai_area === "domestic"
       ? "Not available on the China system build: ColorOS uses this gesture for its own screen recognition."
       : "This ROM doesn't include Circle to Search.";
+  if (!isOplus()) {   // these change ColorOS itself: shown, but locked on other phones
+    for (const id of ["#aiPower", "#aiCts", "#gmsOn"]) { $(id).checked = false; $(id).disabled = true; }
+    for (const id of ["#aiPowerState", "#aiCtsState", "#gmsState"]) $(id).textContent = "Not available on this phone.";
+    $("#aiReq").innerHTML = "";
+  }
   renderDisplay();
   const last = Number(i.dexopt_last) || 0, secs = Number(i.dexopt_secs) || 0;
   $("#dexoptLast").textContent = (i.optimised === "1" ? "✅ This system build is optimised. "
@@ -1554,6 +1606,7 @@ function wire() {
     if (a === "review-rec") {
       const p = S.profiles.find((x) => x.id === "rec");
       if (p) { setProfileFilter(p, true); toast("Review the selection, then tap Remove"); }
+      else { go("profiles"); toast("No confirmed list for this phone yet"); }
     } else if (a === "reapply") runJob("Re-apply after OTA", ["reapply"]);
     else if (a === "undo") {
       const last = [...S.ops].reverse().find((o) => o.action === "remove");
@@ -1625,6 +1678,7 @@ function wire() {
 
   wireDisplay();
   wireHealth();
+  wireShare();
 
   // no sleep
   wireNoSleep();
@@ -1861,7 +1915,7 @@ const NS_PHASE = {
   charging: ["Bedtime, but charging", "Optimised apps stay awake while on the charger"],
   bedtime: ["Bedtime: saving battery", "Optimised apps sleep normally · Aggressive apps stay awake"],
   lowbat: ["Battery low: Optimised paused", "Aggressive apps stay awake · resumes when charged"],
-  off: ["No Sleep is off", "All apps use the normal ColorOS battery rules"],
+  off: ["No Sleep is off", "All apps use the phone's normal battery rules"],
 };
 const hhmm = (v) => { v = String(v || "").padStart(4, "0"); return `${v.slice(0, 2)}:${v.slice(2, 4)}`; };
 const mins = (v) => { v = String(v || "0").padStart(4, "0"); return Number(v.slice(0, 2)) * 60 + Number(v.slice(2, 4)); };

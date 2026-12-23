@@ -456,3 +456,9 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 #hcList .reqrow > span, #otaRows .reqrow > span { min-width: 0; overflow-wrap: anywhere; }
 #hcList .btn, #otaRows .btn { flex: none; }
 #reportResult { word-break: normal; overflow-wrap: anywhere; }
+
+/* options that need ColorOS / OxygenOS */
+.only { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 1.5; font-weight: 600; font-style: normal; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); vertical-align: 1px; white-space: nowrap; }
+.setting:has(input:disabled) .switch { opacity: .4; }
+#shareResult { word-break: normal; overflow-wrap: anywhere; }
+#shareCard { margin-top: 12px; }

@@ -7,18 +7,34 @@
 <h1 align="center">If This module is useful to you, a ⭐ helps others find it.</h1>
 
 <p align="center">
-  Systemless debloater for <b>OnePlus / OPPO / realme</b> on <b>ColorOS & OxygenOS 15 – 17</b> (CN + Global).<br/>
+  <b>OP = OverPowered.</b> Systemless debloater and tuning tool for <b>all Android phones</b>, optimised for <b>ColorOS and OxygenOS</b>.<br/>
   <sub>Pick apps, apply profiles, export/import lists, undo anything, and keep important apps awake with No Sleep.</sub>
 </p>
 
 <p align="center">
   <img alt="Android" src="https://img.shields.io/badge/Android-15%E2%80%9317-3DDC84?style=for-the-badge" />
   <img alt="Root" src="https://img.shields.io/badge/Root-SukiSU%20%7C%20KSU%20Next%20%7C%20KernelSU%20%7C%20Magisk%20%7C%20APatch-111111?style=for-the-badge" />
-  <img alt="ROM" src="https://img.shields.io/badge/ROM-ColorOS%20%7C%20OxygenOS-2D6BFF?style=for-the-badge" />
+  <img alt="ROM" src="https://img.shields.io/badge/For-All%20Android-2D6BFF?style=for-the-badge" />
   <img alt="Downloads" src="https://img.shields.io/github/downloads/ox1d3x3/op-debloat/total?style=for-the-badge" />
 </p>
 
 ---
+
+## Which phones?
+
+| Phone | App list | Status |
+|---|---|---|
+| OnePlus, OPPO, realme (ColorOS, OxygenOS, realme UI) | Full lists, China and Global | Stable |
+| Xiaomi, Redmi, POCO | Community list | Beta |
+| Samsung | Community list | Beta |
+| Motorola | Community list | Beta |
+| Pixel, Nothing, vivo, Honor and others | Common apps only, remove the rest by hand | Beta |
+
+Everything except the options marked **ColorOS only** works on any phone: app manager, restore, trials, No Sleep, Battery tab, Private DNS, display options, backups and health check. The Battery tab shows more details on OnePlus and OPPO phones, because their fuel gauge reports more.
+
+On beta phones apps are **disabled** instead of uninstalled by default, and apps that run as part of the system are protected, even if no list knows them. Keep the boot-loop guard on, and use **Try first** for anything you're unsure about.
+
+**Help us add your phone:** open **Profiles > Share your phone's apps** in the WebUI, or read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Features
 
@@ -27,14 +43,15 @@
 - **Everything is reversible.**
   - System apps come back with `install-existing`.
   - Non-system apps get an **APK backup** before they are uninstalled, so they can be reinstalled later.
-- **Two preload catalogs: COS CN and COS GLO.** The right one is picked from the installed system (converted phones included), and you can switch it on the Profiles tab.
+- **The right app list is picked automatically** from the installed system. Phones without ColorOS or OxygenOS get the list of their brand (see above).
+- **Two ColorOS lists: COS CN and COS GLO.** The right one is picked from the installed system (converted phones included), and you can switch it on the Profiles tab.
   - **COS CN:** *Minimal*, *Recommended*, *Aggressive*, *Breeno / AI*, *CN Ecosystem*, *Google Extras*.
   - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
   - Plus your own profiles saved from any selection.
 - **Battery tab.** Fuel-gauge health (state of health, cycles, real capacity, age, genuine check), live current/power/temperature, a daily wear trend with an 80% forecast, battery life measured from your own use (screen-on and screen-off drain), a logged charge history with measured capacity, a charging-habits score, and battery use per app.
 - **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
 - **Catalog updates.** The app lists can be updated from GitHub in the WebUI (checked once a day), without a module update.
-- **Keep accessibility services on.** The watcher turns chosen accessibility services back on when ColorOS switches them off.
+- **Keep accessibility services on.** The watcher turns chosen accessibility services back on when the system switches them off.
 - **Export / Import.**
   - Exports go to JSON + `.list` in `/sdcard/debloater/exports`, with a copy in Download.
   - Import reads OP Debloater JSON, v0.x `.list` files, `pm list packages` output or any text containing package names.
@@ -43,16 +60,16 @@
 - **One-tap undo.** Restores the last batch. *Restore everything* brings back every app OP Debloater removed.
 - **Re-apply after OTA.** Removes tracked apps again if an update brought them back. Can run automatically on boot.
 - **Boot-loop guard.** Three unfinished boots in a row restore everything automatically.
-- **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, OPLUS core services, your current launcher and keyboard, and root managers can never be touched.
+- **Protected list.** SystemUI, Settings, Phone, the package installer, GMS, core services of each brand, your current launcher, keyboard, phone and SMS apps, and root managers can never be touched.
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
 - **Health check and report.** Tests every option you turned on, offers fixes, and saves one report file for troubleshooting.
 - **After a system update.** Shows removed apps that came back, new system apps and apps that are gone.
 - **Display and animation.** Preserve DPI keeps your smallest width after a restart on ROMs that reset it; Animation Enhance sets all animation scales to 0.5x. No Developer options needed.
-- **AI and gestures.**
+- **AI and gestures** (ColorOS only)**.**
   - *Hold power for Gemini:* long-press power opens Gemini instead of Breeno, using ColorOS's own Gemini path (no LSPosed). Systemless; originals restored when turned off.
   - *Circle to Search on the gesture bar:* switch for the built-in long-press, where the system supports it.
 - **China ROM tools.**
-  - *Remove CN GMS restrictions:* hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
+  - *Remove CN GMS restrictions* (ColorOS only): hides the two flags that put Google Play services into restricted China mode (systemless, reboot to apply or undo).
   - *Reliable Google push:* keeps Google Play services out of Doze and the app freezer 24/7.
   - *Global connection check and time:* Wi-Fi internet check and clock sync through Google's servers instead of servers in China; originals restored when turned off.
   - *Google Phone and Messages as default apps*, kept as defaults; previous apps restored when turned off.
@@ -81,7 +98,7 @@ It updates at boot, after every change and every few minutes. On KernelSU-based 
 
 ## No Sleep
 
-ColorOS and OxygenOS freeze and close background apps after a few minutes, which delays notifications. No Sleep keeps chosen apps alive. Open the **No Sleep** tab, tap **Add apps** and pick a mode per app.
+Many Android phones freeze and close background apps after a few minutes, which delays notifications. No Sleep keeps chosen apps alive. Open the **No Sleep** tab, tap **Add apps** and pick a mode per app.
 
 | Mode | When the app is kept awake | Use for |
 |---|---|---|
@@ -166,9 +183,9 @@ debloater nosleep status
 
 Upgrading from v0.x? Your old `disabled.list` is migrated automatically, so those apps can still be restored. Your old `disable.list` becomes the custom profile *My v0.x disable list*.
 
-## Catalog
+## App lists
 
-`data/catalog-cn.tsv` (COS CN) and `data/catalog-glo.tsv` (COS GLO / OxygenOS) hold one line per package: `package|risk|category|profiles|name|description`. Risk is `safe`, `caution` or `expert`. Profiles per catalog are defined in `data/profiles.conf` (`rom|id|name|description`). PRs with package findings from your device are welcome.
+The lists in `data/` hold one line per app: `package|risk|category|profiles|name|description`. `catalog-cn.tsv` and `catalog-glo.tsv` are for ColorOS and OxygenOS, `catalog-common.tsv` is for every other phone, and `catalog-<brand>.tsv` adds the apps of a brand. `protected.txt` lists apps that are never touched. How to add apps: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Releasing (maintainers)
 
@@ -179,6 +196,10 @@ Releases are published automatically by `.github/workflows/release.yml`:
 3. Merge to `main`.
 
 The workflow checks that everything matches, builds `OP-Debloater-vX.Y.Z.zip`, publishes release `vX.Y.Z` with that changelog section as the notes, and confirms the `update.json` link downloads. It refuses to release if anything would break in-app updates (version mismatch, a `/` in the module name, versionCode not increasing, script syntax errors). A version that already has a release is skipped.
+
+## Licence
+
+[GPL-3.0](LICENSE). You can use, change and share it; if you share a changed version, share its source code too.
 
 ## Disclaimer
 

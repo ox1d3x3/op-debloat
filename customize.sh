@@ -18,7 +18,7 @@ OPLUSROM="$(gp ro.build.version.oplusrom)"
 BRAND="$(gp ro.product.brand)"
 
 ui_print "===================================================="
-ui_print "  OP Debloater ${MOD_VER} - ColorOS / OxygenOS"
+ui_print "  OP (OverPowered) Debloater ${MOD_VER}"
 ui_print "  by Ox1d3x3  -  github.com/ox1d3x3/op-debloat"
 ui_print "                   __   __  __"
 ui_print "                  \\ \\ / / /_ |"
@@ -29,18 +29,19 @@ ui_print "                  /_/ \\_\\  |_|"
 ui_print "===================================================="
 ui_print " Device  : $(gp ro.product.model) ($BRAND)"
 ui_print " Android : $(gp ro.build.version.release) (SDK $(gp ro.build.version.sdk))"
-ui_print " ROM     : ${OPLUSROM:-not detected}"
+ui_print " ColorOS : ${OPLUSROM:-no}"
 ui_print " Root    : $ROOTMGR"
 ui_print "===================================================="
 
 if [ -z "$OPLUSROM" ]; then
-  ui_print " ! ColorOS / OxygenOS not detected."
-  ui_print "   The module still installs, but the catalog targets OPLUS ROMs."
+  ui_print " - Not ColorOS / OxygenOS: beta support for this phone."
+  ui_print "   Everything works except the options marked 'ColorOS only'."
+  ui_print "   Apps are disabled instead of uninstalled by default."
 fi
 
 API="$(gp ro.build.version.sdk)"
 if [ -n "$API" ] && [ "$API" -lt 34 ]; then
-  ui_print " ! Android 14+ (ColorOS/OxygenOS 14+) is recommended. Continuing."
+  ui_print " ! Android 14 or newer is recommended. Continuing."
 fi
 
 ui_print "- Setting permissions"

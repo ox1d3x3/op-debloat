@@ -1,0 +1,25 @@
+# OP Debloater catalog - Motorola
+# BETA. Collected from public sources, not yet confirmed on a real phone.
+# Format: package|risk|category|profiles|name|description
+#   risk     : caution until it was tested on a real phone, then safe. expert = breaks a feature.
+#   profiles : min, rec, max, gapps (see "common" in profiles.conf), or - for none.
+#              min and rec only take safe apps.
+# Packages that are not installed on a phone are skipped. protected.txt always wins.
+# How to add your phone: CONTRIBUTING.md
+
+# ---------------- Ads & Content ----------------
+com.glance.lockscreenM|caution|Ads & Content|max|Glance|News and ads on the lock screen
+com.handmark.expressweather|caution|Ads & Content|max|1Weather|Weather app with ads
+com.motorola.smartfeed|caution|Ads & Content|max|Smart Feed|News feed
+com.motorola.brapps|caution|Ads & Content|max|App Box|Suggests apps to install
+
+# ---------------- Motorola Apps ----------------
+com.motorola.demo|caution|Motorola Apps|max|Retail Demo|Shop demo mode
+com.motorola.demo.env|caution|Motorola Apps|max|Retail Demo Environment|Shop demo mode
+com.motorola.help|caution|Motorola Apps|max|Device Help|Support and tips
+com.motorola.help.extlog|caution|Motorola Apps|max|Device Help Logs|Log collector for support
+com.motorola.genie|caution|Motorola Apps|max|Moto Help|Older support app
+com.motorola.bug2go|caution|Motorola Apps|max|Bug2Go|Sends bug reports to Motorola
+com.motorola.gamemode|caution|Motorola Apps|max|Moto Gametime|The panel shown in games
+com.motorola.fmplayer|caution|Motorola Apps|max|FM Radio|Only works with wired earphones
+com.motorola.android.fmradio|caution|Motorola Apps|max|FM Radio Service|Needed by FM Radio

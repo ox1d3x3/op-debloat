@@ -1,0 +1,35 @@
+name: Share my phone's apps
+description: Help build the app list for your phone
+title: "[Phone] "
+labels: ["phone-list"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Make the file in OP Debloater first: **Profiles > Share your phone's apps > Make the file**. It is saved in Download.
+  - type: input
+    id: phone
+    attributes:
+      label: Phone
+      placeholder: Xiaomi 2311DRK48G
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: HyperOS 3.0, Android 16
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The file
+      description: Drag op-debloat-apps_... .txt here, or paste its text.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What happened after removing apps?
+      description: How many days have they been gone? Did anything stop working?

@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.6.1"
+VER="2.0.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -27,7 +27,7 @@ DATA="$MODDIR/data"
 # with the module version they were installed on; a module update brings newer data.
 CUPD="$BASE/catalog-upd"
 CUPD_ON=0
-[ -s "$CUPD/catalog-cn.tsv" ] && [ "$(cat "$CUPD/.version" 2>/dev/null)" = "$VER" ] && CUPD_ON=1
+[ -s "$CUPD/profiles.conf" ] && [ "$(cat "$CUPD/.version" 2>/dev/null)" = "$VER" ] && CUPD_ON=1
 dfile() { if [ "$CUPD_ON" = 1 ] && [ -s "$CUPD/$1" ]; then echo "$CUPD/$1"; else echo "$DATA/$1"; fi; }
 PROFILES_CONF="$(dfile profiles.conf)"
 PROTECTED="$(dfile protected.txt)"
@@ -113,7 +113,6 @@ conf_set() {
   conf_unlock
 }
 
-MODE="$(conf_get mode uninstall)"
 
 # ---------------------------------------------------------------- ROM catalog (COS CN / COS GLO)
 # rom=auto goes by the installed system, not the hardware: converted phones keep the region
@@ -131,11 +130,48 @@ detect_rom() {
   esac
 }
 ROM_CFG="$(conf_get rom auto)"
-ROM_AUTO="$(cat "$BASE/run/rom.auto" 2>/dev/null)"
-case "$ROM_AUTO" in cn|glo) ;; *) ROM_AUTO="$(detect_rom)"; mkdir -p "$BASE/run" 2>/dev/null; echo "$ROM_AUTO" >"$BASE/run/rom.auto" 2>/dev/null ;; esac
-case "$ROM_CFG" in cn|glo) ROM="$ROM_CFG" ;; *) ROM="$ROM_AUTO" ;; esac
-CATALOG="$(dfile "catalog-$ROM.tsv")"
-[ -f "$CATALOG" ] || CATALOG="$DATA/catalog.tsv"   # pre-1.1 data copy
+# ---------------------------------------------------------------- phone family
+# Goes by the installed system, not the hardware: a OnePlus with a custom ROM is "other".
+detect_family() {
+  gpv() { getprop "$1" 2>/dev/null; }
+  [ -n "$(gpv ro.build.version.oplusrom)$(gpv ro.oplus.image.system_ext.area)" ] && { echo oplus; return; }
+  [ -n "$(gpv ro.lineage.version)" ] && { echo other; return; }
+  [ -n "$(gpv ro.mi.os.version.name)$(gpv ro.miui.ui.version.name)" ] && { echo xiaomi; return; }
+  [ -n "$(gpv ro.build.version.oneui)" ] && { echo samsung; return; }
+  [ -n "$(gpv ro.vivo.os.version)" ] && { echo vivo; return; }
+  case "$(gpv ro.product.brand | tr 'A-Z' 'a-z')" in
+    google) echo pixel ;; motorola) echo motorola ;; nothing|cmf) echo nothing ;; honor|hihonor) echo honor ;; *) echo other ;;
+  esac
+}
+rom_name() {
+  case "$1" in
+    cn) echo "COS CN" ;; glo) echo "COS GLO" ;; xiaomi) echo Xiaomi ;; samsung) echo Samsung ;; vivo) echo vivo ;;
+    pixel) echo Pixel ;; motorola) echo Motorola ;; nothing) echo Nothing ;; honor) echo Honor ;; *) echo Android ;;
+  esac
+}
+is_oplus() { [ "$FAMILY" = oplus ]; }
+oplus_only() { is_oplus && return 0; echo "E ONLY This option works only on ColorOS and OxygenOS"; exit 1; }
+
+FAMILY="" ROM_AUTO=""
+[ -r "$BASE/run/rom.auto" ] && read -r FAMILY ROM_AUTO <"$BASE/run/rom.auto"
+if [ -z "$ROM_AUTO" ]; then   # detected once per boot
+  FAMILY="$(detect_family)"
+  if is_oplus; then ROM_AUTO="$(detect_rom)"; else ROM_AUTO="$FAMILY"; fi
+  mkdir -p "$BASE/run" 2>/dev/null; echo "$FAMILY $ROM_AUTO" >"$BASE/run/rom.auto" 2>/dev/null
+fi
+ROM="$ROM_AUTO"
+is_oplus && case "$ROM_CFG" in cn|glo) ROM="$ROM_CFG" ;; esac
+# ColorOS / OxygenOS: one full list. Other phones: the common list plus the brand's own, if there is one.
+if is_oplus; then CAT_ACTIVE="catalog-$ROM.tsv"
+else
+  CAT_ACTIVE="catalog-common.tsv"
+  [ -s "$(dfile "catalog-$ROM.tsv")" ] && CAT_ACTIVE="catalog-$ROM.tsv $CAT_ACTIVE"
+fi
+catalog_rows() { for _cf in $CAT_ACTIVE; do grep -v '^#' "$(dfile "$_cf")" 2>/dev/null; echo; done | awk -F'|' 'NF==6 && !seen[$1]++'; }
+profile_rows() { if is_oplus; then grep "^$ROM|" "$PROFILES_CONF"; else grep "^common|" "$PROFILES_CONF"; fi | cut -d'|' -f2-; }
+# On phones we can't test ourselves, "disable" is the default: it is the easiest to undo.
+is_oplus && MODE_DEF=uninstall || MODE_DEF=disable
+MODE="$(conf_get mode "$MODE_DEF")"
 
 # ---------------------------------------------------------------- user dir
 fix_media() {
@@ -172,6 +208,15 @@ cache() {
   pkgs_list -s -u >"$RUN/sys"
   pkgs_list -d >"$RUN/dis"
   pkgs_list >"$RUN/inst"
+  # Other brands: apps that run as part of the system itself (shared system / phone / Bluetooth
+  # user ids) are protected unless a list says otherwise. Works for brands we have no list for.
+  : >"$RUN/sysuid"
+  if ! is_oplus; then
+    catalog_rows | cut -d'|' -f1 >"$RUN/sysuid.known"; echo "-" >>"$RUN/sysuid.known"
+    cmd package list packages -s -u -U --user "$UIDN" </dev/null 2>/dev/null | cat | tr -d '\r' \
+      | sed -n 's/^package:\([^ ]*\) uid:\([0-9]*\).*/\1 \2/p' | awk '$2 < 10000 {print $1}' | sort -u \
+      | grep -vxFf "$RUN/sysuid.known" >"$RUN/sysuid"
+  fi
   CACHED=1
 }
 
@@ -191,6 +236,7 @@ dyn_protect() {
 
 is_protected() {
   case " $DYN_PROTECT " in *" $1 "*) return 0 ;; esac
+  is_oplus || ! inset "$1" sysuid || return 0
   # the module's own list always counts; a catalog update can only add to it
   for _pf in "$DATA/protected.txt" "$PROTECTED"; do
     [ -f "$_pf" ] || continue
@@ -434,12 +480,11 @@ profile_pkgs() {
       parse_file "$f" ;;
     *)
       # optional rom prefix: cn:rec / glo:rec ; default is the active ROM
-      r="$ROM"; cat_f="$CATALOG"
       case "$id" in
-        cn:*|glo:*) r="${id%%:*}"; id="${id#*:}"; cat_f="$(dfile "catalog-$r.tsv")" ;;
+        cn:*|glo:*) is_oplus || die "$id is a ColorOS / OxygenOS profile"; ROM="${id%%:*}"; id="${id#*:}"; CAT_ACTIVE="catalog-$ROM.tsv" ;;
       esac
-      grep -q "^$r|$id|" "$PROFILES_CONF" 2>/dev/null || die "Unknown profile: $id ($r)"
-      grep -v '^#' "$cat_f" | while IFS='|' read -r pkg risk cat profs rest; do
+      profile_rows | grep -q "^$id|" || die "Unknown profile: $id ($(rom_name "$ROM"))"
+      catalog_rows | while IFS='|' read -r pkg risk cat profs rest; do
         case ",$profs," in *",$id,"*) echo "$pkg" ;; esac
       done ;;
   esac
@@ -523,6 +568,17 @@ root_manager() {
 }
 
 rom_info() {
+  if ! is_oplus; then
+    v="$(gp ro.build.version.oneui)"
+    case "$ROM" in
+      xiaomi)  name="$(gp ro.mi.os.version.name)"; [ -n "$name" ] && name="HyperOS ${name#OS}" || name="MIUI $(gp ro.miui.ui.version.name)" ;;
+      samsung) case "$v" in ''|*[!0-9]*) name="One UI" ;; *) name="One UI $((v / 10000)).$((v % 10000 / 100))" ;; esac ;;
+      vivo)    name="$(gp ro.vivo.os.name)"; name="${name:-vivo} $(gp ro.vivo.os.version)" ;;
+      pixel)   name="Pixel" ;;
+      *)       name="$(gp ro.lineage.version)"; [ -n "$name" ] && name="LineageOS $name" || name="$(rom_name "$ROM")" ;;
+    esac
+    echo "rom=$name"; echo "region=?"; return
+  fi
   brand="$(gp ro.product.brand | tr 'A-Z' 'a-z')"
   ver="$(gp ro.build.version.oplusrom)"
   [ -z "$ver" ] && ver="$(gp ro.build.version.opporom)"
@@ -552,7 +608,10 @@ cmd_info() {
   rom_info
   echo "root=$(root_manager)"
   echo "mode=$MODE"
+  echo "family=$FAMILY"
   echo "catalog=$ROM"
+  echo "catalog_name=$(rom_name "$ROM")"
+  echo "catalog_files=$CAT_ACTIVE"
   echo "catalog_setting=$ROM_CFG"
   echo "catalog_auto=$ROM_AUTO"
   echo "reapply_boot=$(conf_get reapply_boot 0)"
@@ -581,7 +640,7 @@ cmd_info() {
   tn="$(grep -c . "$TRIAL" 2>/dev/null)"; echo "trials=${tn:-0}"
   echo "catalog_src=$([ "$CUPD_ON" = 1 ] && echo updated || echo module)"
   echo "catalog_time=$(cat "$CUPD/.time" 2>/dev/null)"
-  echo "catalog_n=$(cat_pkgs "$CATALOG" | grep -c .)"
+  echo "catalog_n=$(catalog_rows | grep -c .)"
   hw_variant
   echo "dexopt_last=$(cut -f1 "$BASE/dexopt.last" 2>/dev/null)"
   echo "dexopt_secs=$(cut -f2 "$BASE/dexopt.last" 2>/dev/null)"
@@ -616,10 +675,10 @@ cmd_webinit() {
   dyn_protect
   echo "@INFO"; cmd_info
   echo "@PROTECT"; for p in $DYN_PROTECT; do echo "$p"; done
-  cat "$DATA/protected.txt" "$PROTECTED" 2>/dev/null | grep -v '^#' | grep . | sort -u
-  echo "@PROFILES"; grep "^$ROM|" "$PROFILES_CONF" | cut -d'|' -f2-
+  cat "$DATA/protected.txt" "$PROTECTED" "$RUN/sysuid" 2>/dev/null | grep -v '^#' | grep . | sort -u
+  echo "@PROFILES"; profile_rows
   echo "@CUSTOM"; cmd_profiles
-  echo "@CATALOG"; grep -v '^#' "$CATALOG" | grep .
+  echo "@CATALOG"; catalog_rows
   echo "@OPS"; [ -f "$OPS" ] && tail -n 30 "$OPS"
   echo "@NOSLEEP"; [ -f "$SELFDIR/nosleep" ] && sh "$SELFDIR/nosleep" webdump
   echo "@TRIALS"; cmd_trial_list
@@ -862,39 +921,45 @@ cmd_defaults() {
 # ---------------------------------------------------------------- catalog updates
 # The WebUI downloads the latest data files from GitHub into a folder and calls
 # "catalog-install DIR". Every file is checked before anything is replaced.
-CAT_FILES="catalog-cn.tsv catalog-glo.tsv profiles.conf protected.txt"
+CAT_FILES="$(cd "$DATA" 2>/dev/null && echo catalog-*.tsv) profiles.conf protected.txt"
 cat_pkgs() { grep -v '^#' "$1" 2>/dev/null | grep . | cut -d'|' -f1 | sort -u; }
 cmd_catalog_install() {
   src="$1"
   [ -d "$src" ] || die "No such folder: $src"
-  for f in $CAT_FILES; do [ -s "$src/$f" ] || die "Missing $f"; done
-  for f in catalog-cn.tsv catalog-glo.tsv; do
+  # the WebUI only downloads the lists this phone uses; the rest stays as bundled
+  got=""; for f in $CAT_FILES; do [ -s "$src/$f" ] && got="$got $f"; done
+  for f in $CAT_ACTIVE profiles.conf protected.txt; do [ -s "$src/$f" ] || die "Missing $f"; done
+  for f in $got; do
+    case "$f" in catalog-*) ;; *) continue ;; esac
     bad="$(grep -v '^#' "$src/$f" | grep . | awk -F'|' 'NF!=6' | head -n 1)"
     [ -z "$bad" ] || die "$f: bad line: $bad"
     for p in $(cat_pkgs "$src/$f"); do valid_pkg "$p" || die "$f: bad package $p"; done
-    [ "$(cat_pkgs "$src/$f" | grep -c .)" -ge 20 ] || die "$f looks incomplete"
+    min=1; case "$f" in catalog-cn.tsv|catalog-glo.tsv) min=20 ;; esac
+    [ "$(cat_pkgs "$src/$f" | grep -c .)" -ge "$min" ] || die "$f looks incomplete"
   done
   bad="$(grep -v '^#' "$src/profiles.conf" | grep . | awk -F'|' 'NF!=4' | head -n 1)"
   [ -z "$bad" ] || die "profiles.conf: bad line: $bad"
   grep -qx 'com.android.systemui' "$src/protected.txt" || die "protected.txt looks incomplete"
   # nothing new compared with the files bundled in this module: drop any older update
   same=1
-  for f in $CAT_FILES; do cmp -s "$src/$f" "$DATA/$f" || same=0; done
+  for f in $got; do cmp -s "$src/$f" "$DATA/$f" || same=0; done
   if [ "$same" = 1 ]; then
     rm -rf "$CUPD"; log "catalog: bundled catalog is up to date"
     echo "OK current"; return 0
   fi
-  new_cn=$(cat_pkgs "$src/catalog-cn.tsv" | grep -cvxF "$(cat_pkgs "$(dfile catalog-cn.tsv)")")
-  new_glo=$(cat_pkgs "$src/catalog-glo.tsv" | grep -cvxF "$(cat_pkgs "$(dfile catalog-glo.tsv)")")
+  new=0
+  for f in $CAT_ACTIVE; do
+    x=$(cat_pkgs "$src/$f" | grep -cvxF "$(cat_pkgs "$(dfile "$f")")"); new=$((new + ${x:-0}))
+  done
   changed=0
-  for f in $CAT_FILES; do cmp -s "$src/$f" "$(dfile "$f")" || changed=1; done
+  for f in $got; do cmp -s "$src/$f" "$(dfile "$f")" || changed=1; done
   mkdir -p "$CUPD"
-  for f in $CAT_FILES; do cp -f "$src/$f" "$CUPD/$f.tmp" && mv -f "$CUPD/$f.tmp" "$CUPD/$f"; done
+  for f in $got; do cp -f "$src/$f" "$CUPD/$f.tmp" && mv -f "$CUPD/$f.tmp" "$CUPD/$f"; done
   echo "$VER" >"$CUPD/.version"
   date +%s >"$CUPD/.time"
   if [ "$changed" = 1 ]; then
-    log "catalog: updated from GitHub (+$new_cn CN, +$new_glo GLO apps)"
-    echo "OK updated new_cn=$new_cn new_glo=$new_glo"
+    log "catalog: updated from GitHub (+$new apps)"
+    echo "OK updated new=$new"
   else
     echo "OK same"
   fi
@@ -1066,6 +1131,8 @@ cmd_setup_import() {
       cur="$(conf_get "$k" "")"
       if [ "$cur" = "$v" ]; then res skip "setting $k" - "already $v"; continue; fi
       case "$k" in
+        gms_unlock|ai_power|ai_cts) if ! is_oplus; then res skip "setting $k" - "ColorOS only"; continue; fi ;; esac
+      case "$k" in
         gms_unlock) sh "$SELF" gms "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
         ai_power)   if [ "$v" = 1 ] && ! gsa_installed; then res fail "setting $k" - "Google app not installed"; continue; fi
                     sh "$SELF" ai power "$( [ "$v" = 1 ] && echo on || echo off)" >/dev/null ;;
@@ -1077,6 +1144,7 @@ cmd_setup_import() {
         dpi_sw)     sw_valid "$v" || { res skip "setting $k" - "invalid value"; continue; }
                     conf_set "$k" "$v"; DPI_LATER=1 ;;
         dpi_keep)   conf_set "$k" "$v"; DPI_LATER=1 ;;
+        rom)        if is_oplus; then sh "$SELF" config set rom "$v" </dev/null >/dev/null 2>&1; else res skip "setting $k" - "picked automatically on this phone"; continue; fi ;;
         mode)       case "$v" in uninstall|disable) ;; *) res skip "setting $k" - "invalid value"; continue ;; esac
                     conf_set "$k" "$v"; MODE="$v" ;;   # used by the removals below
         batt_log|auto_dexopt) sh "$SELF" config set "$k" "$v" </dev/null >/dev/null 2>&1 ;;   # also starts / stops it
@@ -1313,6 +1381,7 @@ optimised_now() {  # 1 if "Optimise apps" completed on the current system build
 # GMS status cannot change without a reboot (the flags are read at boot), so it is
 # worked out once per boot and cached; "gms on/off" drops the cache.
 gms_status() {
+  is_oplus || { printf 'gms_unlock=0\ngms_restricted=na\ngms_files=0\ngms_mounted=0\nai_breeno=0\n'; return; }
   f="$RUN/gms.status"
   if [ ! -s "$f" ]; then
     mkdir -p "$RUN"
@@ -1373,7 +1442,8 @@ status_line() {
          else nsl="⛔ ${ns_running:-0}/$ns_apps running"; fi ;;
     esac
   fi
-  printf 'System Watcher: %s | System optimised: %s | GMS restrictions: %s | Debloated: %s | No Sleep: %s%s' \
+  is_oplus && g=" | GMS restrictions: $g" || g=""   # a ColorOS thing
+  printf 'System Watcher: %s | System optimised: %s%s | Debloated: %s | No Sleep: %s%s' \
     "$w" "$o" "$g" "$(pl "$d")" "$nsl" "$a"
 }
 
@@ -1725,6 +1795,7 @@ req_store() {
 cmd_ai() {
   case "$1 $2" in
     "power on")
+      oplus_only
       cache
       for k in gms gsa; do
         case "$(req_state "$( [ $k = gms ] && echo com.google.android.gms || echo "$GSA")")" in
@@ -1737,6 +1808,7 @@ cmd_ai() {
       conf_set ai_power 0; ai_restore power; rm -f "$RUN/gms.status"
       log "ai: hold power for Gemini off (reboot to apply)"; desc_update; echo "OK off, reboot required" ;;
     "cts on")
+      oplus_only
       cache
       for k in gms gsa; do
         case "$(req_state "$( [ $k = gms ] && echo com.google.android.gms || echo "$GSA")")" in
@@ -1773,6 +1845,7 @@ cmd_ai() {
 # Model numbers tell the hardware variant: P + 2 letters + 3 digits (e.g. PJZ110) are China
 # models, CPH + 4 digits are Global/India/EU. Shows when a phone runs the other region's ROM.
 hw_variant() {
+  is_oplus || { echo "hw_variant="; echo "converted=0"; return; }
   m="$(gp ro.product.model)"
   hv=""
   case "$m" in
@@ -1825,15 +1898,18 @@ cmd_ota() {
 # Checks every option that is turned on. One line per result:
 #   H|ok, info, warn or bad|title|what was found|fix key (empty = nothing to press)
 hc() { printf 'H|%s|%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '|\n' '/ ')" "$4"; }
-rom_name() { [ "$1" = cn ] && echo China || echo Global; }
-
 cmd_check() {
   [ "$CACHED" = 1 ] || cache
 
   hx="$(reboot_pending)"
   [ -n "$hx" ] && hc bad "Reboot required" "A change you made only applies after a reboot." reboot
 
-  if [ "$ROM" != "$ROM_AUTO" ]; then hc warn "App list" "Set to $(rom_name "$ROM"), but this phone runs a $(rom_name "$ROM_AUTO") build." rom
+  if ! is_oplus; then
+    case "$CAT_ACTIVE" in
+      *" "*) hc info "App list" "$(rom_name "$ROM") community list (beta), $(catalog_rows | grep -c .) apps. Review before you remove." "" ;;
+      *)     hc info "App list" "No list for this phone yet. You can share yours on the Profiles tab." "" ;;
+    esac
+  elif [ "$ROM" != "$ROM_AUTO" ]; then hc warn "App list" "Set to $(rom_name "$ROM"), but this phone runs a $(rom_name "$ROM_AUTO") build." rom
   else hc ok "App list" "$(rom_name "$ROM"), matches the installed system."; fi
 
   hx="$(came_back | grep -c .)"; hy=0; [ -f "$STATE" ] && hy="$(grep -c . "$STATE")"
@@ -2014,7 +2090,7 @@ pause() { printf 'Press Enter...'; read -r _x; }
 menu_pick_profile() {
   i=0; : >"$RUN/menu.ids"
   echo
-  grep "^$ROM|" "$PROFILES_CONF" | cut -d'|' -f2- | while IFS='|' read -r id nm desc; do
+  profile_rows | while IFS='|' read -r id nm desc; do
     i=$((i + 1)); echo "$id" >>"$RUN/menu.ids"
     printf '  %2d) %-15s %s\n' "$i" "$nm" "$desc"
   done
@@ -2097,9 +2173,9 @@ Usage: debloater [command] [args]
   profile-save NAME pkg..      save a custom profile
   dns    adguard|family|cloudflare|quad9|mullvad|nextdns|off|<host>
   dexopt [--force]             optimise (recompile) all apps, like the overnight job; needs charging
-  gms on|off|status            remove the CN GMS restriction flags (China ColorOS; reboot to apply)
-  ai power on|off              hold power for Gemini instead of Breeno (reboot to apply)
-  ai cts on|off                Circle to Search on the gesture bar / home key
+  gms on|off|status            [ColorOS only] remove the CN GMS restriction flags (reboot to apply)
+  ai power on|off              [ColorOS only] hold power for Gemini instead of Breeno (reboot to apply)
+  ai cts on|off                [ColorOS only] Circle to Search on the gesture bar / home key
   ai status                    AI and gestures status
   trial DAYS pkg...            try before removing: disable now, uninstall after DAYS
   trial-list | trial-end pkg   apps on trial | finish a trial now
@@ -2109,13 +2185,14 @@ Usage: debloater [command] [args]
   check                        health check: tests every option that is turned on
   report                       save a report file for troubleshooting
   ota                          what the last system update added and removed
+  open-repo URL                open a page of the project on GitHub
   display sw N                 set the smallest width in dp (as in Developer options)
   display reset                back to the default display size
   display keep on|off          Preserve DPI: keep the current smallest width after a restart
   display anim on|off          Animation Enhance: all animation scales at 0.5x
   config [get KEY | set KEY VALUE]   keys: mode rom reapply_boot bootguard restore_on_uninstall
   nosleep ...                  keep apps awake in background (run 'debloater nosleep' for help)
-Catalog: rom=auto|cn|glo (active: $ROM)
+App list: $(rom_name "$ROM") ($CAT_ACTIVE)     ColorOS / OxygenOS: config set rom auto|cn|glo
 Profiles (cn) : min rec max ai cn gapps      Profiles (glo): min rec max ai cnpre gapps
               prefix to pick a catalog: cn:rec  glo:ai     custom:<name>
 EOF
@@ -2123,7 +2200,7 @@ EOF
 
 # ---------------------------------------------------------------- main
 ensure_root
-[ -f "$CATALOG" ] || die "Data files not found (catalog-$ROM.tsv). Reinstall the module."
+[ -f "$DATA/${CAT_ACTIVE%% *}" ] || die "Data files not found (${CAT_ACTIVE%% *}). Reinstall the module."
 
 while [ $# -gt 0 ]; do
   case "$1" in -m) MACHINE=1; shift ;; *) break ;; esac
@@ -2155,7 +2232,7 @@ case "$c" in
   dexopt|optimise|optimize) cmd_dexopt "$1" ;;
   dexopt-cancel)   cmd_dexopt_cancel ;;
   gms)             case "$1" in
-                     on)  conf_set gms_unlock 1; rm -f "$RUN/gms.status"; log "gms unlock on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
+                     on)  oplus_only; conf_set gms_unlock 1; rm -f "$RUN/gms.status"; log "gms unlock on (reboot to apply)"; desc_update; echo "OK on, reboot to apply" ;;
                      off) conf_set gms_unlock 0; rm -f "$RUN/gms.status"; log "gms unlock off (reboot to apply)"; desc_update; echo "OK off, reboot to apply" ;;
                      *)   gms_status ;;
                    esac ;;
@@ -2182,6 +2259,8 @@ case "$c" in
   setup-show)      cmd_setup_show "$1" ;;
   setup-import)    cmd_setup_import "$@" ;;
   check)           cmd_check ;;
+  open-repo)       case "$1" in https://github.com/ox1d3x3/op-debloat/*) ;; *) die "Not a page of this project" ;; esac
+                   am start -a android.intent.action.VIEW -d "$1" -f 0x10000000 </dev/null >/dev/null 2>&1 && echo OK || die "No browser found" ;;
   fix)             cmd_fix "$1" ;;
   report)          cmd_report ;;
   ota)             cmd_ota "$1" ;;
