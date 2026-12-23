@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="1.6.0"
+VER="1.6.1"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -1337,6 +1337,7 @@ status_line() {
   eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
   if [ "${ns_apps:-0}" = 0 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (no apps)"
   elif [ "$ns_on" != 1 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (turned off)"
+  elif [ "$ns_healthy" = 1 ] && [ "$ns_locked" = 1 ]; then w="waiting for first unlock"
   elif [ "$ns_healthy" = 1 ]; then w="✅"
   else w="⛔ (not running)"; fi
   if optimised_now; then o="✅"
@@ -1363,6 +1364,7 @@ status_line() {
   # No Sleep: running / selected. At bedtime only Aggressive apps are meant to run.
   if [ "${ns_apps:-0}" = 0 ]; then nsl="0 apps"
   elif [ "$ns_on" != 1 ]; then nsl="$(pl "$ns_apps") (off)"
+  elif [ "$ns_healthy" = 1 ] && [ "$ns_locked" = 1 ]; then nsl="$(pl "$ns_apps"), start after first unlock"
   else
     case "$ns_phase" in
       bedtime) nsl="${ns_running:-0}/$ns_apps running (bedtime, ${ns_agg:-0} kept 24/7)" ;;
@@ -1852,6 +1854,7 @@ cmd_check() {
   if [ "${ns_apps:-0}" -gt 0 ] || [ "${ns_a11y:-0}" -gt 0 ]; then
     if [ "$ns_on" != 1 ] && [ "${ns_a11y:-0}" = 0 ]; then hc info "No Sleep" "Turned off." ""
     elif [ "$ns_healthy" != 1 ]; then hc bad "No Sleep" "The watcher is not running." nosleep
+    elif [ "$ns_locked" = 1 ]; then hc info "No Sleep" "Waiting for the first unlock since the reboot." ""
     elif [ "$ns_on" != 1 ] || [ "$ns_apps" = 0 ]; then hc ok "No Sleep" "The watcher is running."
     elif [ "$ns_phase" != day ]; then hc ok "No Sleep" "$ns_running of $ns_apps running ($ns_phase)."
     elif [ "$ns_running" -lt "$ns_apps" ]; then hc warn "No Sleep" "$ns_running of $ns_apps running. Not running: $(echo "$ns_down" | sed 's/,/, /g')" nosleep

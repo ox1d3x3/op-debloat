@@ -507,12 +507,44 @@ $(cat "$NSL")
 EOT
 }
 
+# After a reboot, app data stays encrypted until the first unlock and most apps can't run.
+# Starting them earlier only fails, and the failures used to be remembered for a day.
+CE_ROOT="${OPD_CE_ROOT:-/data}"
+is_unlocked() {
+  case "$(c activity get-started-user-state "$UIDN" 2>/dev/null)" in
+    *RUNNING_UNLOCKED*) return 0 ;;
+    *RUNNING_LOCKED*|*RUNNING_UNLOCKING*|*BOOTING*) return 1 ;;
+  esac
+  # no usable answer: file names in the encrypted storage are unreadable while locked
+  [ -d "$CE_ROOT/user_de/$UIDN/com.android.settings" ] && [ ! -d "$CE_ROOT/user/$UIDN/com.android.settings" ] && return 1
+  return 0
+}
+wait_unlock() {
+  is_unlocked && { rm -f "$RUN/ns.locked"; return 0; }
+  touch "$RUN/ns.locked"
+  log "daemon  phone not unlocked since boot, waiting"
+  wn=0
+  while ! is_unlocked; do
+    now_set; echo "$NOW" >"$RUN/ns.beat"
+    wn=$((wn + 1)); if [ "$wn" -gt 120 ]; then sleep 15; else sleep "${OPD_INTERVAL:-5}"; fi
+  done
+  rm -f "$RUN/ns.locked"
+  log "daemon  first unlock, starting apps"
+  sleep 3   # let Android open the app storage and send its own start signal first
+}
+
 daemon() {
   if daemon_healthy; then echo "running"; exit 0; fi
   echo $$ >"$PIDF"
   date +%s >"$RUN/ns.beat"
   log "daemon start (pid $$)"
   trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
+  wait_unlock
+  if [ ! -f "$RUN/ns.fresh" ]; then   # first run of this boot: forget failed starts of the last one
+    rm -f "${NSD:?}"/*.nl "${NSD:?}"/*.f "${NSD:?}"/*.r
+    for p in "$NSD"/*.act; do [ -f "$p" ] && [ ! -s "$p" ] && rm -f "${p%.act}.d"; done
+    touch "$RUN/ns.fresh"
+  fi
   while :; do
     now_set; echo "$NOW" >"$RUN/ns.beat"
     conf_load
@@ -722,7 +754,8 @@ case "$cmd" in
                 fi
                 phase
                 echo "ns_apps=${hn:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}"
-                echo "ns_running=$r"; echo "ns_down=$dn"; echo "ns_phase=$PHASE"
+                echo "ns_running=$r"; [ -f "$RUN/ns.locked" ] && echo "ns_locked=1" || echo "ns_locked=0"
+                echo "ns_down=$dn"; echo "ns_phase=$PHASE"
                 ag="$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null)"; echo "ns_agg=${ag:-0}" ;;
   a11y)         cmd_a11y "$@" ;;
   *)            usage ;;
