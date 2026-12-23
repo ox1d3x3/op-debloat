@@ -40,7 +40,9 @@ mkdir -p "$BASE" "$RUN" "$NSD" "${LOGF%/*}" 2>/dev/null
 touch "$NSL" "$NSO" "$NSA" 2>/dev/null
 
 # ------------------------------------------------------------------ helpers
-log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
+# The clock is not set yet early in the boot (it would say 1970).
+stamp() { _ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"; case "$_ts" in 19*) echo "(early in boot)" ;; *) echo "$_ts" ;; esac; }
+log() { printf '%s %s\n' "$(stamp)" "$*" >>"$LOGF" 2>/dev/null; }
 
 log_rotate() {
   sz=$(wc -c <"$LOGF" 2>/dev/null)
@@ -477,6 +479,8 @@ daemon_pid() {
 
 daemon_healthy() {  # beat within two loop intervals (+1 min), at least 4 minutes
   daemon_pid >/dev/null || return 1
+  # In its timed wait it can't hang. The beat may be hours old then: in deep sleep the wait stands still.
+  _w=""; [ -r "$RUN/ns.wait" ] && read -r _w <"$RUN/ns.wait"; [ "$_w" = 1 ] && return 0
   iv="$(cat "$RUN/ns.iv" 2>/dev/null)"; case "$iv" in ''|*[!0-9]*) iv=60 ;; esac
   lim=$((iv * 2 + 60)); [ "$lim" -lt 240 ] && lim=240
   [ "$(stamp_age "$RUN/ns.beat")" -lt "$lim" ]
@@ -521,6 +525,7 @@ is_unlocked() {
   [ -d "$CE_ROOT/user_de/$UIDN/com.android.settings" ] && [ ! -d "$CE_ROOT/user/$UIDN/com.android.settings" ] && return 1
   return 0
 }
+nap() { echo 1 >"$RUN/ns.wait"; sleep "$1"; echo 0 >"$RUN/ns.wait"; }
 wait_unlock() {
   is_unlocked && { rm -f "$RUN/ns.locked"; return 0; }
   touch "$RUN/ns.locked"
@@ -528,7 +533,7 @@ wait_unlock() {
   wn=0
   while ! is_unlocked; do
     now_set; echo "$NOW" >"$RUN/ns.beat"
-    wn=$((wn + 1)); if [ "$wn" -gt 120 ]; then sleep 15; else sleep "${OPD_INTERVAL:-5}"; fi
+    wn=$((wn + 1)); if [ "$wn" -gt 120 ]; then nap 15; else nap "${OPD_INTERVAL:-5}"; fi
   done
   rm -f "$RUN/ns.locked"
   log "daemon  first unlock, starting apps"
@@ -537,17 +542,23 @@ wait_unlock() {
 
 daemon() {
   if daemon_healthy; then echo "running"; exit 0; fi
+  echo 0 >"$RUN/ns.wait"
   echo $$ >"$PIDF"
   date +%s >"$RUN/ns.beat"
   log "daemon start (pid $$)"
-  trap 'rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
+  # A stopped watcher ends only after its current wait. By then a new one may be running:
+  # never touch the pid file of another watcher.
+  trap '[ "$(cat "$PIDF" 2>/dev/null)" = $$ ] && rm -f "$PIDF"; log "daemon stop"; exit 0' INT TERM
   wait_unlock
   if [ ! -f "$RUN/ns.fresh" ]; then   # first run of this boot: forget failed starts of the last one
     rm -f "${NSD:?}"/*.nl "${NSD:?}"/*.f "${NSD:?}"/*.r
     for p in "$NSD"/*.act; do [ -f "$p" ] && [ ! -s "$p" ] && rm -f "${p%.act}.d"; done
-    touch "$RUN/ns.fresh"
+    now_set; echo "$NOW" >"$RUN/ns.fresh"
   fi
   while :; do
+    _o=""; [ -r "$PIDF" ] && read -r _o <"$PIDF"
+    if [ -z "$_o" ]; then echo $$ >"$PIDF"
+    elif [ "$_o" != $$ ]; then log "daemon  replaced by pid $_o"; exit 0; fi
     now_set; echo "$NOW" >"$RUN/ns.beat"
     conf_load
     if [ $((NOW - ${last_uid:-0})) -ge 21600 ]; then last_uid=$NOW; phase; uid_refresh; fi
@@ -576,11 +587,12 @@ daemon() {
       last_trial=$now
       setsid nohup sh "${SELF%/*}/debloater" trial-check </dev/null >/dev/null 2>&1 &
     fi
-    if [ $((now - ${last_desc:-0})) -ge 290 ]; then
+    age_set "$RUN/ns.fresh"; dgap=290; [ "$AGE" -lt 240 ] && dgap=25   # follow the start after a boot closely
+    if [ $((now - ${last_desc:-0})) -ge "$dgap" ]; then
       last_desc=$now
       sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
     fi
-    sleep "$iv"
+    nap "$iv"
   done
 }
 
@@ -745,6 +757,7 @@ case "$cmd" in
   stop)         stop_daemon; echo "stopped" ;;
   release-all)  cmd_release_all "$1" ;;
   log)          tail -n "${1:-150}" "$LOGF" 2>/dev/null ;;
+  unlocked)     is_unlocked ;;
   health)       hn="$(grep -c . "$NSL" 2>/dev/null)"; h=0; daemon_healthy && h=1
                 a="$(grep -c . "$A11Y" 2>/dev/null)"
                 r=0; dn=""
@@ -757,6 +770,8 @@ case "$cmd" in
                 phase
                 echo "ns_apps=${hn:-0}"; echo "ns_on=$NS_ON"; echo "ns_healthy=$h"; echo "ns_a11y=${a:-0}"
                 echo "ns_running=$r"; [ -f "$RUN/ns.locked" ] && echo "ns_locked=1" || echo "ns_locked=0"
+                # just booted: the apps are still being started
+                st=0; [ -f "$RUN/ns.fresh" ] || st=1; age_set "$RUN/ns.fresh"; [ "$AGE" -lt 180 ] && st=1; echo "ns_starting=$st"
                 echo "ns_down=$dn"; echo "ns_phase=$PHASE"
                 ag="$(grep -c "${TAB}agg$TAB" "$NSL" 2>/dev/null)"; echo "ns_agg=${ag:-0}" ;;
   a11y)         cmd_a11y "$@" ;;

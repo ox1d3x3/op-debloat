@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="2.0.0"
+VER="2.0.1"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -53,8 +53,10 @@ die() {
   exit 1
 }
 
+# The clock is not set yet early in the boot (it would say 1970).
+stamp() { _ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"; case "$_ts" in 19*) echo "(early in boot)" ;; *) echo "$_ts" ;; esac; }
 log() {
-  printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >>"$LOGF" 2>/dev/null
+  printf '%s %s\n' "$(stamp)" "$*" >>"$LOGF" 2>/dev/null
 }
 
 log_rotate() {
@@ -1439,6 +1441,7 @@ status_line() {
       bedtime) nsl="${ns_running:-0}/$ns_apps running (bedtime, ${ns_agg:-0} kept 24/7)" ;;
       lowbat)  nsl="${ns_running:-0}/$ns_apps running (low battery, ${ns_agg:-0} kept 24/7)" ;;
       *) if [ "${ns_running:-0}" -ge "$ns_apps" ]; then nsl="✅ $ns_running/$ns_apps running"
+         elif [ "$ns_healthy" = 1 ] && [ "$ns_starting" = 1 ]; then nsl="${ns_running:-0}/$ns_apps running, starting"
          else nsl="⛔ ${ns_running:-0}/$ns_apps running"; fi ;;
     esac
   fi
@@ -1658,13 +1661,19 @@ cmd_display() {
     apply) disp_reapply; echo "OK" ;;
     boot)
       # Set as soon as the window service answers (before the lock screen shows), then
-      # check for one minute after boot in case the ROM resets it late. Then it exits.
+      # check for one minute after boot and again after the first unlock. Then it exits.
       _n=0
       while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$_n" -lt 200 ]; do
         disp_reapply; sleep 2; _n=$((_n + 1))
       done
       [ "$(getprop sys.boot_completed)" = 1 ] || return 0
-      for _p in ${OPD_DISP_STEPS:-0 3 7 15 35}; do sleep "$_p"; disp_reapply; done ;;
+      for _p in ${OPD_DISP_STEPS:-0 3 7 15 35}; do sleep "$_p"; disp_reapply; done
+      # ColorOS resets the size once more at the first unlock, which can be hours later
+      _n=0
+      while ! sh "$SELFDIR/nosleep" unlocked </dev/null >/dev/null 2>&1; do
+        _n=$((_n + 1)); [ "$_n" -gt 60 ] && _p=15 || _p=4; sleep "${OPD_DISP_POLL:-$_p}"
+      done
+      for _p in ${OPD_DISP_STEPS:-1 3 6 10 20 30}; do sleep "$_p"; disp_reapply; done ;;
     *)
       if disp_read; then
         echo "dpi_sw_now=$SW_NOW"; echo "dpi_now=$DPI_NOW"; echo "dpi_sw_def=$((PXW * 160 / DPI_PHYS))"
@@ -1933,6 +1942,7 @@ cmd_check() {
     elif [ "$ns_locked" = 1 ]; then hc info "No Sleep" "Waiting for the first unlock since the reboot." ""
     elif [ "$ns_on" != 1 ] || [ "$ns_apps" = 0 ]; then hc ok "No Sleep" "The watcher is running."
     elif [ "$ns_phase" != day ]; then hc ok "No Sleep" "$ns_running of $ns_apps running ($ns_phase)."
+    elif [ "$ns_running" -lt "$ns_apps" ] && [ "$ns_starting" = 1 ]; then hc info "No Sleep" "$ns_running of $ns_apps running, still starting after the reboot." ""
     elif [ "$ns_running" -lt "$ns_apps" ]; then hc warn "No Sleep" "$ns_running of $ns_apps running. Not running: $(echo "$ns_down" | sed 's/,/, /g')" nosleep
     else hc ok "No Sleep" "All $ns_apps running."; fi
   fi

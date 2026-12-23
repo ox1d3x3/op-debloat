@@ -25,7 +25,9 @@ ROOT="${OPD_GMS_ROOT:-}"      # test hook: prefix for the scanned paths
 GMS_RE='cn\.google\.services|com\.google\.android\.feature\.services_updater'
 AI_RE='oplus\.software\.speech_assist_for_breeno'
 
-log() { printf '%s gms %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOGF" 2>/dev/null; }
+# The clock is not set yet early in the boot (it would say 1970).
+stamp() { _ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"; case "$_ts" in 19*) echo "(early in boot)" ;; *) echo "$_ts" ;; esac; }
+log() { printf '%s gms %s\n' "$(stamp)" "$*" >>"$LOGF" 2>/dev/null; }
 conf() { sed -n "s/^$1=//p" "$BASE/config" 2>/dev/null | tail -n 1; }
 
 # the features to hide, from the enabled options

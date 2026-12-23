@@ -6,13 +6,13 @@
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
   <link rel="icon" href="logo.svg" />
-  <link rel="stylesheet" href="style.css?v=2000" />
+  <link rel="stylesheet" href="style.css?v=2010" />
 </head>
 <body>
   <div class="app" id="app">
 
     <header class="topbar">
-      <img class="logo" src="logo.svg?v=2000" alt="" />
+      <img class="logo" src="logo.svg?v=2010" alt="" />
       <div class="brand">
         <div class="brand-name">OP Debloater</div>
         <div class="brand-sub" id="subline">For all Android</div>
@@ -391,7 +391,7 @@
             <button class="btn" id="btnDpiReset">Default</button>
           </div>
           <p class="muted">A higher number makes everything smaller and fits more on screen.</p>
-          <label class="setting"><span><b>Preserve DPI</b><small>Keeps the smallest width after a restart, for ROMs that put it back to the default. It is set again early in the boot and checked for one minute.</small></span>
+          <label class="setting"><span><b>Preserve DPI</b><small>Keeps the smallest width after a restart, for ROMs that put it back to the default. It is set again early in the boot and once more after the first unlock.</small></span>
             <span class="switch"><input type="checkbox" id="dpiKeep" /><i></i></span></label>
           <p class="muted" id="dpiState"></p>
           <div class="btnrow" id="dpiFix" hidden><button class="btn sm primary" id="btnDpiSaved"></button><button class="btn sm" id="btnDpiCur"></button></div>
@@ -482,6 +482,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=2000"></script>
+  <script type="module" src="app.js?v=2010"></script>
 </body>
 </html>

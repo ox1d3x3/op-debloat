@@ -123,7 +123,8 @@ c_end() {
   [ -f "$CHG" ] || echo "start,end,start_soc,end_soc,added_mah,peak_temp_c,max_ma,avg_ma,input" >"$CHG"
   echo "$1,$end,$2,${10},$added,$(awk -v t="$4" 'BEGIN{printf "%.1f", t/10}'),$5,$avg,$8" >>"$CHG"
   trim "$CHG"
-  log "battery: charge ${2}% -> ${10}% (+${added} mAh, $((dur / 60)) min)"
+  if [ "$2" = "${10}" ]; then log "battery: plugged in, held at ${2}% ($((dur / 60)) min)"   # charge limit
+  else [ "$added" -ge 0 ] && added="+$added"; log "battery: charge ${2}% -> ${10}% ($added mAh, $((dur / 60)) min)"; fi
 }
 
 # ------------------------------------------------------------------ discharge sessions

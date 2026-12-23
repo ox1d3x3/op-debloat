@@ -1,15 +1,10 @@
-## v2.0.0 - OverPowered, for all Android
-
-OP now stands for **OverPowered**: the module works on all Android phones and stays optimised for ColorOS and OxygenOS. Nothing changes in your setup on OnePlus, OPPO and realme.
-
-### New
-- **Support for other phones (beta).** The brand is detected and its app list is loaded: community lists for Xiaomi, Samsung and Motorola, and a common list for the rest.
-- **Brand protection.** More than 140 further system apps and app groups of Xiaomi, Samsung, Pixel, Motorola, Nothing, vivo, Honor and Huawei can't be removed. On these phones, apps that run as part of the system are protected even if no list knows them.
-- **Safer defaults on beta phones.** Apps are disabled instead of uninstalled. New list entries start as "caution" and only become "safe" after a test on a real phone.
-- **Share your phone's apps** (Profiles). Makes a file with your system apps, without personal apps, and opens the submit page on GitHub.
-- **"ColorOS only" labels** on the three options that need ColorOS or OxygenOS. They are locked on other phones.
-- Contribution guide, issue forms and the GPL-3.0 licence.
+## v2.0.1 - Preserve DPI and watcher status
 
 ### Fixed
-- Battery tab: low currents were shown 1000 times too high on phones that report in microamps.
-- No Sleep also finds frozen apps on Android versions that sort them into new groups.
+- **Preserve DPI also holds when you unlock late.** ColorOS can reset the display size once more at the first unlock. The module now waits for that unlock and checks again, however long it takes.
+- **No more false "System Watcher: not running".** After deep sleep the watcher's last sign of life looked too old, although it was running. This also stops needless restarts of the watcher.
+- **Restarting the watcher** could leave two copies running, or show a running one as stopped. The Fix button of the health check could cause this.
+
+### Changed
+- After a reboot the module page says "starting" while No Sleep apps are being started, instead of showing an error.
+- Clearer log: no more 1970 dates, and time spent at a charge limit is shown as "held at 80%".
