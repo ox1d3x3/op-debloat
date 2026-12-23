@@ -1,20 +1,8 @@
-## v1.6.0 - Health check, update report, new logo
-
-### New
-- **Health check** (Home). Tests every option you have turned on, says what is wrong and offers a fix where there is one.
-- **Save report.** One text file with the health check, settings, app lists and logs, for troubleshooting. Your private DNS address is left out.
-- **System updated** card. After an OTA it shows which removed apps came back, which system apps are new and which are gone. Apps in the bloat list can be removed from there.
-- **New logo**, also used as the shortcut icon in managers that support it.
-- Terminal: `debloater check`, `debloater report`, `debloater ota`.
+## v1.6.1 - No Sleep after a reboot
 
 ### Fixed
-- **Converted phones now get the right app list.** Auto goes by the installed system instead of the hardware region, so a China phone on a Global build uses the Global list. If you chose a list by hand, your choice stays.
-- **The built-in protected list always applies.** A catalog update can only add to it.
-- **Settings saved at the same moment** no longer cancel each other out. v1.5.0 only fixed part of this.
+- **No Sleep apps start right after the first unlock.** After a reboot, Android keeps app data encrypted until you unlock once, so apps can't run before that. The watcher used to try anyway, and could then leave some apps off for up to a day. It now waits for the unlock and starts them within seconds.
+- Failed starts from before a reboot are no longer remembered.
 
-### Safer
-- The phone and SMS apps you use as defaults can't be removed until you pick another default.
-- Emergency alerts and emergency information are protected.
-
-### Lighter
-- The download drops from 358 KB to about 140 KB.
+### Changed
+- Until the first unlock, the module page says "waiting for first unlock" instead of showing an error.

@@ -8,7 +8,7 @@ mkdir -p "$BASE"
 
 # Fresh boot: nothing from the last boot is still running. Clear saved pids/locks so a
 # reused pid can't make the watcher or a task look alive.
-rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/lock" \
+rm -rf "$BASE/run/ns.pid" "$BASE/run/ns.lock" "$BASE/run/ns.beat" "$BASE/run/ns.locked" "$BASE/run/ns.fresh" "$BASE/run/lock" \
        "$BASE/run/job.log" "$BASE/run/job.done" "$BASE/run/gmsfix.list" \
        "$BASE/run/ns.iv" "$BASE/run/desc.last" "$BASE/run/gms.status" "$BASE/run/rom.auto" "$BASE/run/ai.status" "$BASE/run/features.applied" "$BASE/run/autodex.pid" "$BASE/run/ns.revives" "$BASE/run/a11y.fixes" "$BASE/run/bat.pid" 2>/dev/null
 
