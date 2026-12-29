@@ -49,6 +49,7 @@ On beta phones apps are **disabled** instead of uninstalled by default, and apps
   - **COS GLO / OxygenOS:** *Minimal*, *Recommended*, *AI*, *Aggressive*, *CN Preloads* (Chinese apps preloaded on some Global builds), *Google Extras*.
   - Plus your own profiles saved from any selection.
 - **Battery tab.** Fuel-gauge health (state of health, cycles, real capacity, age, genuine check), live current/power/temperature, a daily wear trend with an 80% forecast, battery life measured from your own use (screen-on and screen-off drain), a logged charge history with measured capacity, a charging-habits score, and battery use per app.
+- **Night report.** After each night without the charger: battery used, drain per hour, deep sleep and the apps that used the most, compared with your usual nights.
 - **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
 - **Catalog updates.** The app lists can be updated from GitHub in the WebUI (checked once a day), without a module update.
 - **Keep accessibility services on.** The watcher turns chosen accessibility services back on when the system switches them off.
@@ -64,7 +65,7 @@ On beta phones apps are **disabled** instead of uninstalled by default, and apps
 - **Restore on module removal.** Uninstalling the module brings every app back. This is on by default and can be turned off.
 - **Health check and report.** Tests every option you turned on, offers fixes, and saves one report file for troubleshooting.
 - **After a system update.** Shows removed apps that came back, new system apps and apps that are gone.
-- **Display and animation.** Preserve DPI keeps your smallest width after a restart on ROMs that reset it; Animation Enhance sets all animation scales to 0.5x. No Developer options needed.
+- **Display and animation.** Preserve DPI keeps your smallest width on ROMs that reset it, after a restart and during the day; Animation Enhance sets all animation scales to 0.5x. No Developer options needed.
 - **AI and gestures** (ColorOS only)**.**
   - *Hold power for Gemini:* long-press power opens Gemini instead of Breeno, using ColorOS's own Gemini path (no LSPosed). Systemless; originals restored when turned off.
   - *Circle to Search on the gesture bar:* switch for the built-in long-press, where the system supports it.
@@ -121,6 +122,7 @@ The **Watcher battery use** card shows its checks per hour, CPU time and share o
 Smart extras:
 - **Stay awake while charging:** at bedtime, Optimised apps keep running while the phone is on the charger.
 - **Low battery pause:** Optimised apps sleep below a battery level (15% by default) unless charging.
+- **Why was it closed?** Shows the reason Android noted each time it closed one of your apps (swiped away, low memory, background cleanup, crash and more), with a tip for the most common one. Android 11 or newer.
 - **Clean revert:** each app's original battery settings are recorded and restored exactly when it is removed, when No Sleep is turned off, or when the module is uninstalled.
 
 Tip: in ColorOS, also set the app's *Battery usage* to *Allow background activity*. The **Battery settings** button opens that page.
@@ -169,6 +171,7 @@ debloater nosleep remove com.whatsapp        stop and restore original settings
 debloater nosleep set ns_end 2300            bedtime (also ns_start, ns_charge, ns_lowbat, ns_on)
 debloater nosleep start-app com.whatsapp      start an app now (silent methods)
 debloater nosleep status
+debloater nosleep why [com.whatsapp]         why Android closed the app
 ```
 
 ## Files

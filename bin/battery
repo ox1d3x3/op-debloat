@@ -11,6 +11,7 @@
 #   daily.csv      one line per day: date,cycles,soh,qmax,fcc
 #   charge.csv     one line per charge: start,end,start_soc,end_soc,added_mah,peak_temp_c,max_ma,avg_ma,input
 #   drain.csv      one line per discharge: start,end,start_soc,end_soc,on_secs,off_secs,on_drop,off_drop
+#   nights.csv     one line per night: start,end,start_soc,end_soc,start_mah,end_mah,awake_secs,looks,apps
 # The logger reads a few sysfs files every 2 minutes while the phone is awake (every
 # minute while charging). `sleep` does not wake the phone from deep sleep, so it costs
 # nothing while the phone is idle.
@@ -35,6 +36,9 @@ CHG="$BD/charge.csv"
 DRN="$BD/drain.csv"
 CCUR="$RUN/bat.charge"
 DCUR="$RUN/bat.drain"
+NIGHT="$BD/nights.csv"
+NCUR="$RUN/bat.night"
+NAPP="$RUN/bat.napps"
 PIDF="$RUN/bat.pid"
 
 mkdir -p "$BD" "$RUN" 2>/dev/null
@@ -124,6 +128,7 @@ c_end() {
   echo "$1,$end,$2,${10},$added,$(awk -v t="$4" 'BEGIN{printf "%.1f", t/10}'),$5,$avg,$8" >>"$CHG"
   trim "$CHG"
   if [ "$2" = "${10}" ]; then log "battery: plugged in, held at ${2}% ($((dur / 60)) min)"   # charge limit
+  elif [ "${10}" -lt "$2" ]; then log "battery: plugged in but drained ${2}% -> ${10}% ($added mAh, $((dur / 60)) min)"   # used more than the charger gave
   else [ "$added" -ge 0 ] && added="+$added"; log "battery: charge ${2}% -> ${10}% ($added mAh, $((dur / 60)) min)"; fi
 }
 
@@ -155,6 +160,64 @@ d_close() {
   log "battery: discharge ${2}% -> ${4}% in $((dur / 60)) min"
 }
 
+# ------------------------------------------------------------------ nights
+# A night is a screen-off stretch on battery of 3 hours or more whose middle lies between 22:00
+# and 09:00. Short looks at the phone don't end it. Deep sleep needs no extra readings: the wait
+# between two samples stands still while the phone sleeps, so time beyond the wait was sleep.
+# state: start soc rm awake last on_samples peeks snap end_t end_soc end_rm end_awake
+n_new()  { echo "$now $soc $rm 0 $now 0 0 0 0 0 0 0" >"$NCUR"; rm -f "$NAPP".*; }
+n_drop() { rm -f "$NCUR" "$NAPP".*; }
+n_apps() { apps_raw >"$NAPP.$1" 2>/dev/null; rm -f "$RUN/bstats.g$$"; }
+n_top()  {  # what each app used between the two readings: pkg:mAh;...
+  [ -s "$NAPP.a" ] && [ -s "$NAPP.b" ] || return 0
+  awk -F'|' 'FNR == NR { a[$2] = $4; next }
+    { d = $4 - a[$2]; if (d < 0) { exit }   # Android started counting again in between
+      n = $3; gsub(/[,;:|]/, "", n); if (n == "") n = "uid " $2
+      if (d >= 0.5) printf "%s:%.1f\n", n, d }' "$NAPP.a" "$NAPP.b" | sort -t: -k2 -gr | head -n 6 | tr '\n' ';'
+}
+n_save() {  # start soc0 rm0 end soc1 rm1 awake looks
+  _dur=$(($4 - $1)); _h="$(date -d "@$(($1 + _dur / 2))" +%H 2>/dev/null)"; _h="${_h#0}"
+  if [ "$_dur" -ge "${OPD_NIGHT_MIN:-10800}" ] && [ -n "$_h" ] && { [ "$_h" -ge 22 ] || [ "$_h" -lt 9 ]; }; then
+    n_apps b
+    [ -f "$NIGHT" ] || echo "start,end,start_soc,end_soc,start_mah,end_mah,awake_secs,looks,apps" >"$NIGHT"
+    echo "$1,$4,$2,$5,$3,$6,$7,$8,$(n_top)" >>"$NIGHT"
+    trim "$NIGHT"
+    log "battery: night ${2}% -> ${5}% in $((_dur / 60)) min, deep sleep $((100 - $7 * 100 / _dur))%"
+  fi
+  n_drop
+}
+n_sample() {  # $1 = seconds waited since the last sample; screen state in $s
+  now=$(date +%s); soc="$(nz "$(b_soc)")"; rm="$(nz "$(b_rm)")"; s=0; screen_on && s=1
+  if [ ! -f "$NCUR" ]; then [ "$s" = 0 ] && n_new; return 0; fi
+  set -- "$1" $(cat "$NCUR")
+  [ $# = 13 ] && [ "$now" -ge "$6" ] && [ "$soc" -le $(($3 + 1)) ] || { n_drop; return 0; }
+  dt=$((now - $6)); [ "$dt" -gt "$1" ] && dt=$1
+  aw=$(($5 + dt)); on=$7; lk=$8; sn=$9; shift 9; et=$1; es=$2; er=$3; ea=$4
+  read -r st s0 r0 _ <"$NCUR"
+  if [ "$s" = 1 ]; then
+    # the first moment with the screen on is the end, if this turns out to be more than a look
+    if [ "$on" = 0 ]; then et=$now; es=$soc; er=$rm; ea=$aw; fi
+    on=$((on + 1)); _h="$(date +%H)"; _h="${_h#0}"
+    if [ "$on" -ge 3 ] || { [ $((et - st)) -ge "${OPD_NIGHT_MIN:-10800}" ] && [ "$_h" -ge 5 ] && [ "$_h" -lt 14 ]; }; then
+      n_save "$st" "$s0" "$r0" "$et" "$es" "$er" "$ea" "$lk"; return 0
+    fi
+  elif [ "$on" -gt 0 ]; then on=0; lk=$((lk + 1)); fi
+  # reading per app at the start: after 20 minutes, so short breaks in the evening cost nothing
+  if [ "$sn" = 0 ] && [ "$s" = 0 ] && [ $((now - st)) -ge "${OPD_NIGHT_SNAP:-1200}" ]; then
+    _h="$(date +%H)"; _h="${_h#0}"
+    if [ "$_h" -ge 20 ] || [ "$_h" -lt 5 ]; then n_apps a; sn=1; fi
+  fi
+  echo "$st $s0 $r0 $aw $now $on $lk $sn $et $es $er $ea" >"$NCUR"
+}
+n_plugged() {  # the charger ends the night
+  [ -f "$NCUR" ] || return 0
+  set -- $(cat "$NCUR"); [ $# = 12 ] || { n_drop; return 0; }
+  now=$(date +%s); soc="$(nz "$(b_soc)")"; rm="$(nz "$(b_rm)")"
+  dt=$((now - $5)); [ "$dt" -lt 0 ] && dt=0; [ "$dt" -gt "${OPD_BAT_SLOW:-120}" ] && dt="${OPD_BAT_SLOW:-120}"
+  [ "$soc" -le $(($2 + 1)) ] || { n_drop; return 0; }
+  n_save "$1" "$2" "$3" "$now" "$soc" "$rm" "$(($4 + dt))" "$7"
+}
+
 # ------------------------------------------------------------------ logger
 is_ours() { grep -q "$2" "$PROCFS/$1/cmdline" 2>/dev/null; }
 running() { p="$(cat "$PIDF" 2>/dev/null)"; [ -n "$p" ] && is_ours "$p" "battery" && echo "$p"; }
@@ -166,18 +229,20 @@ run() {
   i=0
   while :; do
     if [ $((i % 15)) = 0 ]; then
-      [ "$(conf_get batt_log 1)" = 1 ] || { rm -f "$PIDF" "$CCUR" "$DCUR"; exit 0; }
+      [ "$(conf_get batt_log 1)" = 1 ] || { n_drop; rm -f "$PIDF" "$CCUR" "$DCUR"; exit 0; }
       daily
     fi
     i=$((i + 1))
     case "$(b_status)" in
       Charging|Full)
         [ -f "$DCUR" ] && d_end
+        n_plugged
         if [ -f "$CCUR" ]; then c_sample; else c_start; fi
         sleep "${OPD_BAT_FAST:-60}" ;;
       *)
         [ -f "$CCUR" ] && c_end
         if [ -f "$DCUR" ]; then d_sample; else d_start; fi
+        n_sample "${OPD_BAT_SLOW:-120}"
         sleep "${OPD_BAT_SLOW:-120}" ;;
     esac
   done
@@ -233,6 +298,7 @@ report() {
   [ -s "$CHG" ] && sed '1d; s/,/|/g; s/^/C|/' "$CHG"
   [ -s "$DRN" ] && sed '1d; s/,/|/g; s/^/X|/' "$DRN"
   [ -s "$DAILY" ] && sed '1d; s/,/|/g; s/^/D|/' "$DAILY"
+  [ -s "$NIGHT" ] && sed '1d; s/,/|/g; s/^/N|/' "$NIGHT" | tail -n 30
   # the charger driver's own log: names in one node, values in another
   hd="$(rdall "$OXB/battery_log_head")"; ct="$(rdall "$OXB/battery_log_content")"
   if [ -n "$hd" ] && [ -n "$ct" ]; then
@@ -246,11 +312,12 @@ report() {
 
 # ------------------------------------------------------------------ apps (batterystats)
 # Battery use per app since the last full charge, from Android's own estimate.
-apps() {
-  dumpsys batterystats --charged </dev/null 2>/dev/null | cat >"$RUN/bstats.txt"
-  [ -s "$RUN/bstats.txt" ] || { echo "E batterystats not available"; return 1; }
+apps() { _r="$(apps_raw)" || { echo "$_r"; return 1; }; echo "$_r" | sort -t'|' -k4 -gr | head -n 40; cat "$RUN/bstats.g$$" 2>/dev/null; rm -f "$RUN/bstats.g$$"; }
+apps_raw() {
+  dumpsys batterystats --charged </dev/null 2>/dev/null | cat >"$RUN/bstats.$$"
+  [ -s "$RUN/bstats.$$" ] || { echo "E batterystats not available"; return 1; }
   cmd package list packages -U </dev/null 2>/dev/null | cat | sed -n 's/^package:\([^ ]*\) uid:\([0-9,]*\).*/\2 \1/p' \
-    | tr ',' ' ' | awk '{for (i = 1; i < NF; i++) print $i, $NF}' >"$RUN/uids.txt"
+    | tr ',' ' ' | awk '{for (i = 1; i < NF; i++) print $i, $NF}' >"$RUN/uids.$$"
   awk '
     FNR == NR { if (!($1 in pk)) pk[$1] = $2; else if (length($2) < length(pk[$1])) pk[$1] = $2; next }
     /Time on battery:/ && !tb { tb = $0 }
@@ -276,9 +343,8 @@ apps() {
       if (so) print "G|screen_on|" so > G
       if (cap) print "G|capacity|" cap > G
     }
-  ' G="$RUN/bstats.g" "$RUN/uids.txt" "$RUN/bstats.txt" | sort -t'|' -k4 -gr | head -n 40
-  cat "$RUN/bstats.g" 2>/dev/null
-  rm -f "$RUN/bstats.txt" "$RUN/uids.txt" "$RUN/bstats.g"
+  ' G="$RUN/bstats.g$$" "$RUN/uids.$$" "$RUN/bstats.$$"
+  rm -f "$RUN/bstats.$$" "$RUN/uids.$$"
 }
 
 case "$1" in
@@ -288,7 +354,7 @@ case "$1" in
   run)    run ;;
   start)  start ;;
   stop)   stop ;;
-  clear)  rm -f "$DAILY" "$CHG" "$DRN" "$CCUR" "$DCUR"; daily; log "battery: history cleared"; echo "OK cleared" ;;
+  clear)  rm -f "$DAILY" "$CHG" "$DRN" "$CCUR" "$DCUR" "$NIGHT"; n_drop; daily; log "battery: history cleared"; echo "OK cleared" ;;
   status) running >/dev/null && echo "running" || echo "stopped" ;;
   *)      echo "usage: battery report|now|apps|start|stop|clear|status" ;;
 esac

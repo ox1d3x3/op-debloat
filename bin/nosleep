@@ -111,7 +111,7 @@ now_set() { NOW="${EPOCHREALTIME%%[.,]*}"; [ -n "$NOW" ] || NOW="$(date +%s)"; }
 # ------------------------------------------------------------------ environment
 # all settings in one pass over the config file (no extra processes per watcher loop)
 conf_load() {
-  NS_ON=1 NS_START=0700 NS_END=2200 NS_CHARGE=1 NS_LOWBAT=15 NS_LAUNCH=1
+  NS_ON=1 NS_START=0700 NS_END=2200 NS_CHARGE=1 NS_LOWBAT=15 NS_LAUNCH=1 DPI_KEEP=0
   [ -f "$CONF" ] || return 0
   while IFS='=' read -r k v; do
     [ -n "$v" ] || continue
@@ -121,6 +121,7 @@ conf_load() {
       ns_end)    NS_END="$v" ;;     # bedtime start
       ns_charge) NS_CHARGE="$v" ;;  # keep optimised apps awake at night while charging
       ns_lowbat) NS_LOWBAT="$v" ;;  # pause optimised apps below this % (0 = never)
+      dpi_keep)  DPI_KEEP="$v" ;;   # Preserve DPI: checked by the watcher too
       ns_launch) NS_LAUNCH="$v" ;;  # open apps with no silent start: 0 never, 1 screen off, 2 any time
     esac
   done <"$CONF"
@@ -327,6 +328,87 @@ start_app() {
   return 1
 }
 
+# ------------------------------------------------------------------ why was it closed
+# Android (11+) keeps the last exits of every app with a reason. Some ROMs print each record on
+# two lines, others one field per line, so the fields are searched and not counted.
+# closes pkg [from] -> "time|key|details", newest first; from = only exits at or after this time
+closes() {
+  dumpsys activity exit-info "$1" </dev/null 2>/dev/null | cat | awk -v pkg="$1" -v from="$2" '
+    function val(s, re, len,   t) { return match(s, re) ? substr(s, RSTART + len, RLENGTH - len) : "" }
+    function name(s, k,   t) {   # "reason=10 (USER REQUESTED)" -> USER REQUESTED
+      t = val(s, " " k "=[0-9]+ \\([^)]*\\)", 0); sub(/^[^(]*\(/, "", t); sub(/\)$/, "", t); gsub(/_/, " ", t); return t
+    }
+    function flush(   ts, pr, r, rn, sn, d, l, k) {
+      if (rec == "") return
+      ts = val(rec, "timestamp=[0-9-]+ [0-9:]+", 10); pr = val(rec, " process=[^ ]+", 9)
+      r = val(rec, " reason=[0-9]+", 8) + 0; rn = name(rec, "reason"); sn = name(rec, "subreason")
+      d = val(rec, " description=.*", 13); sub(/ state=.*/, "", d); sub(/ trace=.*/, "", d); if (d == "null") d = ""
+      rec = ""
+      if (ts == "" || (from != "" && ts < from)) return
+      l = tolower(sn " " d); k = "system"
+      if (r == 16 || l ~ /package update|installpackage/) k = "update"
+      else if (l ~ /remove task|swipeup/) k = "swipe"
+      else if (r == 3 || l ~ /memory pressure|oom kill|low ?mem/) k = "memory"
+      else if (r == 4 || r == 5 || r == 7) k = "crash"
+      else if (r == 6) k = "anr"
+      else if (r == 1) k = "self"
+      else if (r == 9 || l ~ /excessive|forced app standby/) k = "usage"
+      else if (r == 14 || l ~ /freezer/) k = "freezer"
+      else if (r == 8 || r == 15) k = "changed"
+      else if (l ~ /too many|trim empty|large cached|remove lru/) k = "trim"
+      else if (l ~ /clean|athena|kill background|kill all b/) k = "clean"
+      else if (r == 11 || l ~ /force stop|stop app|due to/) k = "stopped"
+      else if (r == 2) k = "signal"
+      if (sn == "UNKNOWN") sn = ""
+      d = rn (sn != "" ? ", " sn : "") (d != "" ? ": " d : "")
+      gsub(/[|\t]/, " ", d); if (length(d) > 140) d = substr(d, 1, 140)
+      n++; T[n] = ts "|" k "|" d; M[n] = (pr == pkg || pr == pkg ".persistent"); if (M[n]) main = 1
+    }
+    /ApplicationExitInfo #/ { flush(); rec = " "; next }
+    rec != "" { gsub(/^[ \t]+|[ \t\r]+$/, ""); if ($0 != "") rec = rec $0 " " }
+    # exits of helper processes only count when the app has no main process in the list
+    END { flush(); for (i = 1; i <= n; i++) if (M[i] || !main) print T[i] }' | sort -r
+}
+close_text() {
+  case "$1" in
+    swipe)   echo "removed from recent apps (swiped away or Clear all)" ;;
+    memory)  echo "low memory" ;;
+    crash)   echo "the app crashed" ;;
+    anr)     echo "the app stopped responding" ;;
+    self)    echo "closed by itself" ;;
+    usage)   echo "used too much in the background" ;;
+    freezer) echo "closed while frozen" ;;
+    update)  echo "app update" ;;
+    changed) echo "permission or app state changed" ;;
+    trim)    echo "Android trimmed its background apps" ;;
+    clean)   echo "background cleanup" ;;
+    stopped) echo "force-stopped" ;;
+    signal)  echo "ended by a kill signal" ;;
+    *)       echo "closed by the system" ;;
+  esac
+}
+# Written once per close, before the app is started again. Exits from before this boot don't count.
+note_close() {
+  [ -f "$NSD/$1.w" ] && return 0
+  : >"$NSD/$1.w"
+  _f=""; [ -r "$RUN/ns.fresh" ] && read -r _f <"$RUN/ns.fresh"
+  case "$_f" in ''|*[!0-9]*) return 0 ;; esac
+  _l="$(closes "$1" "$(date -d "@$_f" '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" | head -n 1)"
+  [ -n "$_l" ] || return 0
+  _x=""; [ -r "$NSD/$1.x" ] && read -r _x <"$NSD/$1.x"
+  [ "$_x" = "${_l%%"|"*}" ] && return 0
+  echo "${_l%%"|"*}" >"$NSD/$1.x"
+  _k="${_l#*"|"}"
+  log "closed  $1 at ${_l%%"|"*}: $(close_text "${_k%%"|"*}") (${_k#*"|"})"
+}
+cmd_why() {  # W|pkg|time|key|details, the last 8 of each app
+  [ $# -gt 0 ] || set -- $(cut -f1 "$NSL")
+  for p in "$@"; do
+    valid_pkg "$p" || continue
+    closes "$p" | head -n 8 | while IFS= read -r _l; do printf 'W|%s|%s\n' "$p" "$_l"; done
+  done
+}
+
 # Keep an awake app healthy
 maintain() {  # pkg mode uid
   p="$1"; mode="$2"; uid="$3"
@@ -339,17 +421,20 @@ maintain() {  # pkg mode uid
   }
   pids="$(pids_of "$p")"
   if [ -z "$pids" ]; then
+    T_DOWN=$((T_DOWN + 1))
     [ -f "$NSD/$p.gone" ] && return 0   # not installed any more: nothing to start
+    note_close "$p"
     gap=55; [ "$mode" = agg ] && gap=25
     age_set "$NSD/$p.r"
     if [ "$AGE" -ge "$gap" ]; then
       # remembered "needs opening" and not allowed right now -> nothing to do this round
       if [ -f "$NSD/$p.nl" ] && ! launch_allowed; then return 0; fi
-      start_app "$p"
+      start_app "$p" && { T_DOWN=$((T_DOWN - 1)); rm -f "${NSD:?}/${p:?}.w"; }
       ps_snapshot
     fi
     return 0
   fi
+  [ -f "$NSD/$p.w" ] && rm -f "${NSD:?}/${p:?}.w"
   for pid in $pids; do
     if [ -n "$uid" ] && is_frozen "$uid" "$pid"; then
       thaw "$uid" "$pid"
@@ -382,7 +467,7 @@ tick() {
   }
   echo $$ >"$RUN/ns.lock/pid"
   date +%s >"$RUN/ns.lock/ts"
-  phase
+  phase; T_DOWN=0
   echo "$PHASE" >"$RUN/ns.phase"
   ps_snapshot
   while IFS="$TAB" read -r p mode uid added; do
@@ -406,7 +491,7 @@ tick() {
 # ColorOS turns accessibility services off when it kills their app. The watcher puts the
 # chosen ones back into enabled_accessibility_services (each check, one settings read).
 ns_active() { [ -s "$NSL" ] && [ "$NS_ON" = 1 ]; }
-need_daemon() { ns_active || [ -s "$A11Y" ]; }
+need_daemon() { ns_active || [ -s "$A11Y" ] || [ "$DPI_KEEP" = 1 ]; }
 a11y_norm() {  # pkg/.Cls -> pkg/pkg.Cls
   case "$1" in */.*) echo "${1%%/*}/${1%%/*}${1#*/}" ;; *) echo "$1" ;; esac
 }
@@ -525,6 +610,18 @@ is_unlocked() {
   [ -d "$CE_ROOT/user_de/$UIDN/com.android.settings" ] && [ ! -d "$CE_ROOT/user/$UIDN/com.android.settings" ] && return 1
   return 0
 }
+# Preserve DPI after the boot: ColorOS can put the size back at any time. One short query about
+# every 2 minutes while the screen is on; only when the answer changed does the main script look at it.
+dpi_check() {
+  [ "$DPI_KEEP" = 1 ] || { dpi_seen=""; return 0; }
+  [ $((NOW - ${last_dpi:-0})) -ge "${OPD_DPI_GAP:-110}" ] || return 0
+  screen_on || return 0
+  last_dpi=$NOW
+  _d="$(wm density </dev/null 2>/dev/null | cat)"
+  [ -n "$_d" ] && [ "$_d" != "$dpi_seen" ] || return 0
+  sh "${SELF%/*}/debloater" display guard </dev/null >/dev/null 2>&1
+  dpi_seen="$(wm density </dev/null 2>/dev/null | cat)"
+}
 nap() { echo 1 >"$RUN/ns.wait"; sleep "$1"; echo 0 >"$RUN/ns.wait"; }
 wait_unlock() {
   is_unlocked && { rm -f "$RUN/ns.locked"; return 0; }
@@ -571,6 +668,7 @@ daemon() {
       tick
     fi
     a11y_check
+    dpi_check
     log_rotate
     # Interval: 30 s with Aggressive apps, 60 s otherwise. When nothing needs to be awake
     # (bedtime, low battery) the watcher only checks every 5 minutes for the phase to change.
@@ -578,6 +676,7 @@ daemon() {
     elif grep -q "${TAB}agg$TAB" "$NSL"; then iv=30
     else iv=60; fi
     [ -s "$A11Y" ] && [ "$iv" -gt 60 ] && iv=60   # accessibility services: back within a minute
+    [ "$DPI_KEEP" = 1 ] && [ "$iv" -gt 120 ] && iv=120
     iv="${OPD_INTERVAL:-$iv}"
     [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
     # refresh the module status line about every 5 minutes (it only writes when it changed)
@@ -588,6 +687,8 @@ daemon() {
       setsid nohup sh "${SELF%/*}/debloater" trial-check </dev/null >/dev/null 2>&1 &
     fi
     age_set "$RUN/ns.fresh"; dgap=290; [ "$AGE" -lt 240 ] && dgap=25   # follow the start after a boot closely
+    # the line says that an app is down, but all are back: don't leave it there for minutes
+    [ -f "$RUN/ns.dip" ] && [ "${T_DOWN:-0}" = 0 ] && dgap=15
     if [ $((now - ${last_desc:-0})) -ge "$dgap" ]; then
       last_desc=$now
       sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
@@ -649,7 +750,7 @@ cmd_remove() {
     log "remove  $p"
     echo "R	$p	ok	removed"
   done
-  [ -s "$NSL" ] || [ -s "$A11Y" ] || stop_daemon
+  need_daemon || stop_daemon
   sh "${SELF%/*}/debloater" desc >/dev/null 2>&1
 }
 
@@ -732,6 +833,7 @@ OP Debloater - No Sleep
                               ns_launch 0|1|2 (open apps: never / screen off / any time)
   nosleep tick                run one pass now
   nosleep start-app pkg       start an app now (silent methods only)
+  nosleep why [pkg..]         why Android closed the apps last time
   nosleep start | stop        background watcher
   nosleep release-all         revert everything (used on uninstall)
   nosleep a11y list | keep C | unkeep C   keep accessibility services turned on
@@ -752,6 +854,7 @@ case "$cmd" in
                 if is_running "$1"; then echo "OK running already"
                 elif start_app "$1" manual; then echo "OK started via $HOW"
                 else echo "NO needs opening"; fi ;;
+  why)          cmd_why "$@" ;;
   daemon)       daemon ;;
   start)        start_daemon; daemon_pid >/dev/null && echo "running" || echo "not started (no apps or turned off)" ;;
   stop)         stop_daemon; echo "stopped" ;;
