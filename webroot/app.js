@@ -1,7 +1,7 @@
 // OP Debloater WebUI — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "2.0.1";
+const VERSION = "2.1.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -1082,11 +1082,16 @@ function batAge(d) {
 
 async function batLoad() {
   const r = await eng(["battery", "report"]);
-  const B = { g: {}, n: {}, C: [], X: [], D: [], L: [], k: {} };
+  const B = { g: {}, n: {}, C: [], X: [], D: [], N: [], L: [], k: {} };
   for (const l of (r.stdout || "").split("\n")) {
     if (l.startsWith("C|")) B.C.push(l.split("|").slice(1).map(Number).map((x, i, a) => (i === 8 ? l.split("|")[9] : x)));
     else if (l.startsWith("X|")) B.X.push(l.split("|").slice(1).map(Number));
     else if (l.startsWith("D|")) { const [, d, c, soh, q, f] = l.split("|"); B.D.push({ d, c: bnum(c), soh: bnum(soh), q: bnum(q), f: bnum(f) }); }
+    else if (l.startsWith("N|")) {
+      const p = l.split("|");
+      B.N.push({ t0: +p[1], t1: +p[2], s0: +p[3], s1: +p[4], m0: +p[5], m1: +p[6], awake: +p[7], looks: +p[8],
+        apps: (p[9] || "").split(";").filter(Boolean).map((x) => { const i = x.lastIndexOf(":"); return { pkg: x.slice(0, i), mah: Number(x.slice(i + 1)) }; }) });
+    }
     else if (l.startsWith("L|")) { const [, k, v] = l.split("|"); B.L.push([k, v]); }
     else {
       const i = l.indexOf("="); if (i < 1) continue;
@@ -1150,6 +1155,7 @@ function renderBattery() {
 
   renderBatNow();
   renderBatTrend(design);
+  renderBatNight(design);
   renderBatDrain(design);
   renderBatCharge(design);
   renderBatHabits();
@@ -1220,6 +1226,44 @@ function renderBatTrend(design) {
     </div>`;
 }
 
+// One night: percent per hour from the gauge's mAh (finer than whole percents) when it has them
+function nightRate(n, design) {
+  const h = (n.t1 - n.t0) / 3600, mah = n.m0 > 0 && n.m1 > 0 && n.m0 >= n.m1 ? n.m0 - n.m1 : null;
+  const pct = mah !== null && design ? (mah * 100) / design : n.s0 - n.s1;
+  return { h, mah, rate: pct / h, deep: Math.max(0, Math.min(100, 100 - (n.awake * 100) / (n.t1 - n.t0))) };
+}
+const toneNight = (r) => (r <= 0.6 ? "t-ok" : r <= 1.2 ? "t-warn" : "t-bad");
+function renderBatNight(design) {
+  const B = S.bat, box = $("#batNight"), N = B.N;
+  if (!N.length) {
+    box.innerHTML = `<p class="muted">${B.k.log_on === "0" ? "Turn on the logger below to get a report after each night." : "The first report appears after a night without the charger (3 hours or more with the screen off)."}</p>`;
+    return;
+  }
+  const n = N[N.length - 1], r = nightRate(n, design);
+  const last = Date.now() / 1000 - n.t1 < 86400;
+  const prev = N.slice(-8, -1).map((x) => nightRate(x, design).rate);
+  const avg = prev.length >= 2 ? prev.reduce((a, x) => a + x, 0) / prev.length : null;
+  const top = n.apps[0];
+  const say = [];
+  say.push(r.rate <= 0.6 ? "A quiet night." : r.rate <= 1.2 ? "A little more than a quiet night (up to 0.6% per hour)." : "High for a night: something kept the phone busy.");
+  if (avg !== null) say.push(r.rate > avg * 1.4 && r.rate - avg > 0.2 ? `More than your usual ${avg.toFixed(2)}% per hour.` : r.rate < avg * 0.7 ? `Better than your usual ${avg.toFixed(2)}% per hour.` : `About your usual (${avg.toFixed(2)}% per hour).`);
+  if (r.rate > 0.6 && top) say.push(`${nightName(top.pkg)} used the most.`);
+  if (r.rate > 0.6 && r.deep < 80) say.push("The phone was often awake instead of in deep sleep.");
+  box.innerHTML = `<p class="muted">${last ? "Last night" : "Last recorded night"} · ${fmtAt(n.t0)} · ${fmtDur(n.t1 - n.t0)}</p>
+    <div class="costgrid">
+      ${tile(`${n.s0}% → ${n.s1}%`, r.mah !== null ? `${r.mah} mAh used` : "battery")}
+      ${tile(r.rate.toFixed(2) + " %/h", "drain", toneNight(r.rate))}
+      ${tile(r.deep.toFixed(0) + "%", "deep sleep", r.deep >= 85 ? "t-ok" : "t-warn")}
+      ${tile(n.looks, n.looks === 1 ? "short look at the phone" : "short looks at the phone")}
+    </div>
+    <p class="night-say">${esc(say.join(" "))}</p>
+    ${n.apps.length ? n.apps.map((a) => `<div class="approw"><span>${esc(nightName(a.pkg))}</span><span>${a.mah.toFixed(1)} mAh</span>
+      <div class="bar"><i style="width:${Math.max(2, (a.mah * 100) / n.apps[0].mah)}%"></i></div></div>`).join("") + `<p class="muted">Per app: Android's own estimate for this night.</p>` : `<p class="muted">Android gave no figures per app for this night.</p>`}
+    ${N.length > 1 ? `<div class="sess">${N.slice(-8, -1).reverse().map((x) => { const q = nightRate(x, design); return `<div><span>${x.s0}% → ${x.s1}%<small>${fmtAt(x.t0)} · ${fmtDur(x.t1 - x.t0)}</small></span>
+      <span style="text-align:right"><b class="${toneNight(q.rate)}">${q.rate.toFixed(2)} %/h</b><small>deep sleep ${q.deep.toFixed(0)}%</small></span></div>`; }).join("")}</div>` : ""}`;
+}
+const nightName = (p) => (p === "android" ? "Android system" : p === "root" ? "Root processes" : /^uid \d+$/.test(p) ? p.toUpperCase() : nsLabel(p));
+
 function renderBatDrain(design) {
   const B = S.bat, box = $("#batDrain");
   const rows = B.X.slice(-20);
@@ -1258,7 +1302,7 @@ function renderBatCharge(design) {
       ${tile(fast ? (fast / 1000).toFixed(1) + " A" : "–", "highest current")}
     </div>
     ${curTxt ? `<div class="kv">${curTxt}</div>` : ""}
-    <div class="sess">${C.slice(-8).reverse().map((c) => `<div><span>${c[2]}% → ${c[3]}% · +${c[4]} mAh<small>${fmtAt(c[0])} · ${esc(c[8] || "")}</small></span>
+    <div class="sess">${C.slice(-8).reverse().map((c) => `<div><span>${c[2]}% → ${c[3]}% · ${c[4] < 0 ? "" : "+"}${c[4]} mAh<small>${c[3] < c[2] ? "used more than the charger gave · " : ""}${fmtAt(c[0])} · ${esc(c[8] || "")}</small></span>
       <span style="text-align:right">${fmtDur(c[1] - c[0])}<small class="${toneT(c[5])}">${c[5]}°C peak</small></span></div>`).join("")}</div>`;
 }
 
@@ -1690,6 +1734,7 @@ function wire() {
     showExportResult(await eng(["export", "--label", "selection", ...S.selected]));
   };
   $("#btnBatApps").onclick = batApps;
+  $("#btnWhy").onclick = nsWhy;
   $("#batLog").onchange = async (e) => {
     const r = await eng(["config", "set", "batt_log", e.target.checked ? "1" : "0"]);
     if (!r.stdout.includes("OK")) { e.target.checked = !e.target.checked; return toast("Could not change setting"); }
@@ -1998,6 +2043,52 @@ function renderNoSleep() {
         <div class="ns-acts">${a.running ? "" : `<button data-a="start">Start now</button>`}<button data-a="settings">Battery settings</button><button data-a="remove">Remove</button></div>
       </div></div>`;
   }).join("");
+}
+
+// Close reasons, read from Android when asked for
+const WHY = {
+  swipe: ["Removed from recent apps", "Swiping an app away or tapping Clear all closes it. Lock it in the recent apps screen (long-press the card or open its menu, then Lock), so Clear all skips it."],
+  memory: ["Low memory", "The phone needed memory for something else. Aggressive mode makes the app one of the last to be closed."],
+  clean: ["Background cleanup", "The phone's cleaner closed it. Allow background activity for the app in its battery settings."],
+  stopped: ["Force-stopped", "The system or the App info page stopped it completely. Allow background activity and auto-launch for the app in its battery settings."],
+  usage: ["Used too much in the background", "Android closed it for using too much CPU or too many resources in the background."],
+  freezer: ["Closed while frozen", "The phone froze the app and closed it when something tried to reach it. No Sleep thaws frozen apps at its next check."],
+  trim: ["Trimmed background app", "Android keeps a limited number of background apps. Aggressive mode helps."],
+  crash: ["Crashed", "The app itself failed. Check for an update of the app."],
+  anr: ["Stopped responding", "The app itself hung. Check for an update of the app."],
+  self: ["Closed by itself", "The app ended on its own. This is normal for some apps."],
+  update: ["App update", "Normal: an app is closed while it is updated."],
+  changed: ["Permission or state changed", "Normal: Android restarts an app when a permission or its state changes."],
+  signal: ["Ended by a kill signal", "Often the system's memory killer, or another tool with root access."],
+  system: ["Closed by the system", ""],
+};
+async function nsWhy() {
+  const btn = $("#btnWhy"), box = $("#nsWhy");
+  if (!S.ns?.apps.length) { box.innerHTML = `<p class="muted">Add an app above first.</p>`; return; }
+  btn.disabled = true; btn.textContent = "Reading…";
+  const r = await eng(["nosleep", "why"]);
+  btn.disabled = false; btn.textContent = "Refresh";
+  const by = new Map(S.ns.apps.map((a) => [a.pkg, []])), all = [];
+  for (const l of (r.stdout || "").split("\n")) {
+    const p = l.split("|"); if (p[0] !== "W" || !by.has(p[1])) continue;
+    const x = { pkg: p[1], at: p[2], t: Date.parse(p[2].replace(" ", "T")), key: WHY[p[3]] ? p[3] : "system", raw: p.slice(4).join("|") };
+    by.get(p[1]).push(x); all.push(x);
+  }
+  if (!all.length) { box.innerHTML = `<p class="muted">Android has no record of these apps being closed. (Needs Android 11 or newer.)</p>`; return; }
+  // the most common reason of the last 7 days, and apps that were closed together
+  const recent = all.filter((x) => Date.now() - x.t < 7 * 864e5), count = {};
+  for (const x of recent) count[x.key] = (count[x.key] || 0) + 1;
+  const [k, c] = Object.entries(count).sort((a, b) => b[1] - a[1])[0] || [];
+  const groups = [];
+  for (const x of [...recent].sort((a, b) => a.t - b.t)) {
+    const g = groups[groups.length - 1];
+    if (g && x.t - g.t <= 5000) g.set.add(x.pkg); else groups.push({ t: x.t, set: new Set([x.pkg]) });
+  }
+  const together = groups.filter((g) => g.set.size > 1).length;
+  const when = (x) => (Number.isNaN(x.t) ? x.at : fmtAt(x.t / 1000));
+  box.innerHTML = `${k ? `<div class="why-top"><b>${esc(WHY[k][0])}</b><small>${c} of ${recent.length} closes in the last 7 days${together ? ` · ${together === 1 ? "once" : together + " times"} several apps were closed together` : ""}</small><p>${esc(WHY[k][1])}</p></div>` : `<p class="muted">No closes in the last 7 days.</p>`}
+    ${[...by].map(([pkg, L]) => `<details class="why"><summary><span>${esc(nsLabel(pkg))}</span><small>${L.length ? `${esc(WHY[L[0].key][0])} · ${when(L[0])}` : "no record"}</small></summary>
+      ${L.map((x) => `<div><span>${esc(WHY[x.key][0])}<small>${esc(x.raw)}</small></span><small>${when(x)}</small></div>`).join("")}</details>`).join("")}`;
 }
 
 async function nsSet(key, val) {

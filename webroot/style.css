@@ -444,6 +444,20 @@ textarea { width: 100%; background: var(--surface2); border: 1px solid var(--lin
 .approw .bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .approw .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
 .approw small { color: var(--muted); }
+.card .night-say { margin: 12px 0 6px; font-size: 13.5px; }
+.approw + .muted { margin-top: 8px; }
+.why-top { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); margin: 6px 0; }
+.why-top b, .why-top small { display: block; }
+.why-top small, .why small { color: var(--muted); }
+.why-top p { margin: 6px 0 0; font-size: 13.5px; }
+.why { border-bottom: 1px solid var(--line); }
+.why:last-child { border-bottom: 0; }
+.why summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; font-size: 13.5px; cursor: pointer; list-style: none; }
+.why summary::-webkit-details-marker { display: none; }
+.why summary small { text-align: right; }
+.why > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0 6px 12px; font-size: 13px; }
+.why > div span small { display: block; overflow-wrap: anywhere; }
+.why > div > small { white-space: nowrap; }
 
 /* display and animation */
 .setting.plain { border-top: 0; padding-bottom: 6px; }

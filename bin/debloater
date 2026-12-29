@@ -8,7 +8,7 @@
 # Everything is reversible: state is tracked in /data/adb/op-debloat/state.tsv,
 # and APKs of non-system apps are backed up before they are uninstalled.
 
-VER="2.0.1"
+VER="2.1.0"
 MODID="debloater_systemless_x1"
 BASE="/data/adb/op-debloat"
 UIDN=0
@@ -1406,10 +1406,10 @@ reboot_pending() {
 
 status_line() {
   eval "$(sh "$SELFDIR/nosleep" health 2>/dev/null)"
-  if [ "${ns_apps:-0}" = 0 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (no apps)"
+  if [ "$ns_healthy" = 1 ] && [ "$ns_locked" != 1 ]; then w="✅"
+  elif [ "${ns_apps:-0}" = 0 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (no apps)"
   elif [ "$ns_on" != 1 ] && [ "${ns_a11y:-0}" = 0 ]; then w="⛔ (turned off)"
   elif [ "$ns_healthy" = 1 ] && [ "$ns_locked" = 1 ]; then w="waiting for first unlock"
-  elif [ "$ns_healthy" = 1 ]; then w="✅"
   else w="⛔ (not running)"; fi
   if optimised_now; then o="✅"
   elif [ "$(conf_get auto_dexopt 1)" = 1 ]; then o="⛔ (auto when charging)"
@@ -1432,6 +1432,7 @@ status_line() {
     else a=" | Gemini key: ⛔ not default assistant"; fi
   fi
   pl() { [ "$1" = 1 ] && echo "1 app" || echo "$1 apps"; }
+  rm -f "$RUN/ns.dip"
   # No Sleep: running / selected. At bedtime only Aggressive apps are meant to run.
   if [ "${ns_apps:-0}" = 0 ]; then nsl="0 apps"
   elif [ "$ns_on" != 1 ]; then nsl="$(pl "$ns_apps") (off)"
@@ -1442,7 +1443,7 @@ status_line() {
       lowbat)  nsl="${ns_running:-0}/$ns_apps running (low battery, ${ns_agg:-0} kept 24/7)" ;;
       *) if [ "${ns_running:-0}" -ge "$ns_apps" ]; then nsl="✅ $ns_running/$ns_apps running"
          elif [ "$ns_healthy" = 1 ] && [ "$ns_starting" = 1 ]; then nsl="${ns_running:-0}/$ns_apps running, starting"
-         else nsl="⛔ ${ns_running:-0}/$ns_apps running"; fi ;;
+         else nsl="⛔ ${ns_running:-0}/$ns_apps running"; : >"$RUN/ns.dip"; fi ;;   # tells the watcher to refresh soon
     esac
   fi
   is_oplus && g=" | GMS restrictions: $g" || g=""   # a ColorOS thing
@@ -1621,6 +1622,17 @@ disp_reapply() {
   return 0
 }
 
+# Called by the watcher during the day. Only a size that went back to a ROM default is changed:
+# any other value was picked by the user in Developer options and stays.
+disp_guard() {
+  [ "$(conf_get dpi_keep 0)" = 1 ] || return 0
+  _s="$(conf_get dpi_sw "")"
+  sw_valid "$_s" && disp_read || return 0
+  [ "$SW_NOW" = "$_s" ] && return 0
+  case "$SW_NOW" in 360|411|412|$((PXW * 160 / DPI_PHYS))) disp_set "$_s" && log "display: the system had reset the size" ;; esac
+  return 0
+}
+
 cmd_display() {
   case "$1" in
     sw)
@@ -1639,7 +1651,9 @@ cmd_display() {
         on) disp_read || die "Could not read the display"
             sw_valid "$SW_NOW" || die "Current smallest width ($SW_NOW) is out of range"
             conf_set dpi_sw "$SW_NOW"; conf_set dpi_keep 1
-            log "display: preserving smallest width $SW_NOW"; echo "OK on sw=$SW_NOW" ;;
+            log "display: preserving smallest width $SW_NOW"
+            sh "$SELFDIR/nosleep" start </dev/null >/dev/null 2>&1   # the watcher checks it during the day
+            echo "OK on sw=$SW_NOW" ;;
         off) conf_set dpi_keep 0; conf_set dpi_sw ""; log "display: preserve off"; echo "OK off" ;;
         *) die "Usage: display keep on|off" ;;
       esac ;;
@@ -1659,6 +1673,7 @@ cmd_display() {
         *) die "Usage: display anim on|off" ;;
       esac ;;
     apply) disp_reapply; echo "OK" ;;
+    guard) disp_guard ;;
     boot)
       # Set as soon as the window service answers (before the lock screen shows), then
       # check for one minute after boot and again after the first unlock. Then it exits.
@@ -2031,6 +2046,7 @@ cmd_report() {  # one text file to attach to a bug report
     echo; echo "== Config"; cat "$CONF" 2>/dev/null
     echo; echo "== Removed apps"; cat "$STATE" 2>/dev/null
     echo; echo "== No Sleep apps"; cut -f1-3 "$BASE/nosleep.tsv" 2>/dev/null
+    echo; echo "== Why No Sleep apps were closed"; sh "$SELFDIR/nosleep" why </dev/null 2>/dev/null | cut -d'|' -f2-
     echo; echo "== Log"; tail -n 200 "$LOGF" 2>/dev/null
     echo; echo "== No Sleep log"; tail -n 100 "$BASE/logs/nosleep.log" 2>/dev/null
   } | if [ -n "$rh" ]; then sed "s/$(re_esc "$rh")/(private DNS host)/g"; else cat; fi >"$rf"   # it can hold a personal id
