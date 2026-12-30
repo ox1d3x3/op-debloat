@@ -128,7 +128,9 @@ c_end() {
   echo "$1,$end,$2,${10},$added,$(awk -v t="$4" 'BEGIN{printf "%.1f", t/10}'),$5,$avg,$8" >>"$CHG"
   trim "$CHG"
   if [ "$2" = "${10}" ]; then log "battery: plugged in, held at ${2}% ($((dur / 60)) min)"   # charge limit
-  elif [ "${10}" -lt "$2" ]; then log "battery: plugged in but drained ${2}% -> ${10}% ($added mAh, $((dur / 60)) min)"   # used more than the charger gave
+  elif [ "${10}" -lt "$2" ]; then # used more than the charger gave; the gauge's mAh can lag behind, a gain would contradict the %
+    [ "$added" -lt 0 ] && added="$added mAh, " || added=""
+    log "battery: plugged in but drained ${2}% -> ${10}% ($added$((dur / 60)) min)"
   else [ "$added" -ge 0 ] && added="+$added"; log "battery: charge ${2}% -> ${10}% ($added mAh, $((dur / 60)) min)"; fi
 }
 

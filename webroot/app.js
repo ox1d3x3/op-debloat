@@ -1,7 +1,7 @@
 // OP Debloater WebUI — by Ox1d3x3
 // Works in KernelSU / SukiSU Ultra / KSU Next / APatch WebUI, and WebUI X / KsuWebUI on Magisk.
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const MODID = "debloater_systemless_x1";
 const ENGINE = `/data/adb/modules/${MODID}/bin/debloater`;
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
@@ -12,7 +12,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RISK_ORDER = { expert: 0, caution: 1, safe: 2 };
-const STATUS_TEXT = { active: "active", disabled: "disabled", suspended: "paused", removed: "uninstalled", gone: "deleted · backup" };
+const STATUS_TEXT = { active: "active", frozen: "frozen", disabled: "disabled", suspended: "paused", removed: "uninstalled", gone: "deleted · backup" };
 const METHOD_TEXT = { uninstalled: "uninstalled", disabled: "disabled", suspended: "paused" };
 
 // ------------------------------------------------------------------ bridge
@@ -70,7 +70,7 @@ const S = {
   iconOK: false,
   view: "home",
   f: { type: "all", state: "any", known: false, sort: "name", q: "", profile: null },
-  ns: { st: {}, apps: [], set: new Set() },
+  ns: { st: {}, apps: [], sleep: [], set: new Set() },
   rendered: 0,
   list: [],
 };
@@ -149,6 +149,7 @@ function applyApps(sec) {
     if (pkg) state.set(pkg, { method, op, ts: Number(ts) || 0 });
   }
   const apk = new Set(sec.APK || []);
+  const frz = new Set(sec.FROZEN || []);
   const apps = new Map();
   const add = (p, status) => {
     const st = state.get(p);
@@ -160,7 +161,7 @@ function applyApps(sec) {
   for (const p of all) {
     let status = "active";
     if (!inst.has(p)) status = "removed";
-    else if (dis.has(p)) status = "disabled";
+    else if (dis.has(p)) status = frz.has(p) ? "frozen" : "disabled";
     else if (state.get(p)?.method === "suspended") status = "suspended";
     add(p, status);
   }
@@ -365,7 +366,8 @@ function fmtWhen(op) {
 function renderStatus() {
   const i = S.info, st = S.ns.st || {}, n = S.ns.apps.length;
   const put = (id, cls, txt) => { const el = $(id); el.className = cls; el.textContent = txt; };
-  if (!n) put("#stWatch", "idle", "⛔ No apps added");
+  if (!n && st.daemon === "1") put("#stWatch", "ok", "✅ Running");
+  else if (!n) put("#stWatch", "idle", "⛔ No apps added");
   else if (st.on === "0") put("#stWatch", "idle", "⛔ Turned off");
   else if (st.daemon !== "1") put("#stWatch", "bad", "⛔ Not running");
   else {
@@ -381,6 +383,14 @@ function renderStatus() {
   if (gR === "0") put("#stGms", "ok", gOn ? "✅ Removed" : "✅ None");
   else if (gR === "1") put("#stGms", "bad", gOn ? "⛔ Reboot to remove" : "⛔ Active");
   else put("#stGms", "idle", "Unknown");
+}
+
+function renderFrozen() {
+  const f = [...S.apps.values()].filter((a) => a.status === "frozen").sort((a, b) => label(a).localeCompare(label(b)));
+  $("#frzCard").hidden = !f.length;
+  $("#btnUnfreezeAll").hidden = f.length < 2;
+  $("#frzList").innerHTML = f.map((a) => `<div class="reqrow"><span><b>${esc(label(a))}</b><small>${esc(a.pkg)}</small></span>
+    <button class="btn sm" data-unfreeze="${esc(a.pkg)}">Unfreeze</button></div>`).join("");
 }
 
 function renderTrials() {
@@ -513,11 +523,12 @@ function wireHealth() {
 function renderHome() {
   renderStatus();
   renderOta();
+  renderFrozen();
   renderTrials();
   const apps = [...S.apps.values()];
   $("#stMine").textContent = apps.filter((a) => a.mine).length;
   $("#stBloat").textContent = apps.filter(isBloat).length;
-  $("#stDis").textContent = apps.filter((a) => a.status === "disabled").length;
+  $("#stDis").textContent = apps.filter((a) => a.status === "disabled" || a.status === "frozen").length;
   $("#stRem").textContent = apps.filter((a) => a.status === "removed").length;
   const ops = [...S.ops].reverse().slice(0, 8);
   $("#opsList").innerHTML = ops.length
@@ -537,7 +548,8 @@ function filtered() {
   switch (f.state) {
     case "active": arr = arr.filter((a) => a.status === "active"); break;
     case "bloat": arr = arr.filter(isBloat); break;
-    case "disabled": arr = arr.filter((a) => a.status === "disabled" || a.status === "suspended"); break;
+    case "frozen": arr = arr.filter((a) => a.status === "frozen"); break;
+    case "disabled": arr = arr.filter((a) => a.status === "disabled" || a.status === "frozen" || a.status === "suspended"); break;
     case "removed": arr = arr.filter((a) => a.status === "removed" || a.status === "gone"); break;
     case "mine": arr = arr.filter((a) => a.mine); break;
   }
@@ -563,12 +575,13 @@ function rowHtml(a) {
     : letter;
   let desc = a.cat?.desc || "";
   if (a.mine) desc = `Removed by OP Debloater (${METHOD_TEXT[a.method] || a.method})` + (a.backup ? " · APK backed up" : "");
+  if (a.status === "frozen") desc = "Frozen: can't run until you unfreeze it";
   const statusBadge = a.prot ? `<span class="badge protected">protected</span>` : `<span class="badge ${a.status}">${STATUS_TEXT[a.status]}</span>`;
   const risk = a.cat ? `<span class="risk ${a.cat.risk}">${a.cat.risk}</span>` : !a.sys ? `<span class="risk">user app</span>` : "";
   return `<div class="app-row${S.selected.has(a.pkg) ? " sel" : ""}${isOff(a) ? " dim" : ""}" data-p="${esc(a.pkg)}">
     <div class="cbx"></div><div class="ava">${icon}</div>
     <div class="app-txt"><div class="app-name">${esc(nm)}</div><div class="app-pkg">${esc(a.pkg)}</div>${desc ? `<div class="app-desc">${esc(desc)}</div>` : ""}</div>
-    <div class="badges">${statusBadge}${S.ns.set.has(a.pkg) ? `<span class="badge ns">no sleep</span>` : ""}${risk}</div></div>`;
+    <div class="badges">${statusBadge}${S.ns.set.has(a.pkg) ? `<span class="badge ns">no sleep</span>` : ""}${S.ns.sleep.some((x) => x.pkg === a.pkg) ? `<span class="badge ns">sleep list</span>` : ""}${risk}</div></div>`;
 }
 
 function renderList(reset) {
@@ -609,8 +622,12 @@ function updateSelBar() {
   bar.hidden = n === 0 || !["apps", "profiles"].includes(S.view);
   $("#selCount").textContent = `${n} selected`;
   const sel = [...S.selected].map((p) => S.apps.get(p)).filter(Boolean);
-  $("#btnSelRemove").disabled = !sel.some((a) => !isOff(a) || a.status === "disabled" || a.status === "suspended");
-  $("#btnSelRestore").disabled = !sel.some(isOff);
+  $("#btnSelRemove").disabled = !sel.some((a) => !isOff(a) || ["disabled", "frozen", "suspended"].includes(a.status));
+  const off = sel.filter(isOff);
+  $("#btnSelFreeze").hidden = !sel.some((a) => a.status === "active" && !a.prot);
+  $("#btnSelRestore").hidden = !off.length;
+  $("#btnSelRestore").textContent = off.length && off.every((a) => a.status === "frozen") ? "Unfreeze" : "Restore";
+  if (!$("#btnSelFreeze").hidden && off.length) $("#selCount").textContent = n;   // four buttons: keep it on one line
   const hint = $("#profSelHint");
   hint.hidden = n === 0;
   $("#profSelText").textContent = `${n} app(s) selected`;
@@ -784,6 +801,26 @@ function confirmRemove(pkgs, title = "Remove apps") {
   if (needAck) $("#ackBox").onchange = (e) => { $("#btnDoRemove").disabled = !e.target.checked; $("#btnTryFirst").disabled = !e.target.checked; };
   return m;
 }
+
+// Freeze: disabled until unfrozen, data stays, nothing is uninstalled
+function confirmFreeze(pkgs) {
+  const all = pkgs.map((p) => S.apps.get(p)).filter((a) => a && a.status === "active" && !a.prot);
+  const awake = all.filter((a) => S.ns.set.has(a.pkg)), apps = all.filter((a) => !S.ns.set.has(a.pkg));
+  if (!apps.length) return toast(awake.length ? "Kept awake by No Sleep. Remove it there first" : "Nothing to freeze");
+  const risky = apps.filter((a) => a.cat?.risk === "expert" || (!a.cat && a.sys));
+  modal({
+    title: "Freeze apps",
+    body: `<p><b>${apps.length}</b> app(s) will be stopped and can't run until you unfreeze them. They disappear from the launcher; their data stays.</p>
+      ${risky.length ? `<div class="warn expert"><b>Expert or unknown system apps, can break features:</b><ul>${risky.slice(0, 12).map((a) => `<li>${esc(label(a))} <span class="muted">${esc(a.pkg)}</span></li>`).join("")}</ul></div>
+      <label class="ack"><input type="checkbox" id="ackFrz"/> I understand these may break things</label>` : ""}
+      ${awake.length ? `<div class="warn caution">Skipped, because No Sleep keeps them awake: ${awake.map((a) => esc(label(a))).join(", ")}</div>` : ""}
+      <div class="pkglist">${apps.map((a) => `<div>${esc(a.pkg)}</div>`).join("")}</div>`,
+    buttons: [{ label: "Cancel" }, { label: `Freeze ${apps.length}`, id: "btnDoFreeze", cls: "primary", disabled: risky.length > 0,
+      onClick: () => runJob("Freeze apps", ["freeze", "--label", "Freeze apps", ...apps.map((a) => a.pkg)]) }],
+  });
+  if (risky.length) $("#ackFrz").onchange = (e) => { $("#btnDoFreeze").disabled = !e.target.checked; };
+}
+const unfreeze = (pkgs) => runJob("Unfreeze apps", ["unfreeze", "--label", "Unfreeze apps", ...pkgs]);
 
 // Try before removing: disable now, uninstall when the trial ends
 function confirmTrial(pkgs) {
@@ -1302,7 +1339,7 @@ function renderBatCharge(design) {
       ${tile(fast ? (fast / 1000).toFixed(1) + " A" : "–", "highest current")}
     </div>
     ${curTxt ? `<div class="kv">${curTxt}</div>` : ""}
-    <div class="sess">${C.slice(-8).reverse().map((c) => `<div><span>${c[2]}% → ${c[3]}% · ${c[4] < 0 ? "" : "+"}${c[4]} mAh<small>${c[3] < c[2] ? "used more than the charger gave · " : ""}${fmtAt(c[0])} · ${esc(c[8] || "")}</small></span>
+    <div class="sess">${C.slice(-8).reverse().map((c) => `<div><span>${c[2]}% → ${c[3]}%${c[3] < c[2] && c[4] >= 0 ? "" : ` · ${c[4] < 0 ? "" : "+"}${c[4]} mAh`}<small>${c[3] < c[2] ? "used more than the charger gave · " : ""}${fmtAt(c[0])} · ${esc(c[8] || "")}</small></span>
       <span style="text-align:right">${fmtDur(c[1] - c[0])}<small class="${toneT(c[5])}">${c[5]}°C peak</small></span></div>`).join("")}</div>`;
 }
 
@@ -1361,7 +1398,7 @@ const SETUP_LABELS = {
   ai_power: "Hold power for Gemini", ai_cts: "Circle to Search on the gesture bar", net_global: "Global connection check and time",
   auto_dexopt: "Optimise after a system update", auto_backup: "Back up before every change",
   google_defaults: "Google Phone and Messages as defaults", batt_log: "Battery logger",
-  anim_fast: "Animation Enhance", dpi_sw: "Smallest width", dpi_keep: "Preserve DPI",
+  anim_fast: "Animation Enhance", dpi_sw: "Smallest width", sl_delay: "Sleep list delay", dpi_keep: "Preserve DPI",
   ns_on: "No Sleep", ns_start: "Day starts", ns_end: "Bedtime", ns_charge: "Stay awake while charging",
   ns_lowbat: "Low battery pause", ns_launch: "Open apps that can't start silently",
 };
@@ -1378,6 +1415,10 @@ function setupLayout(j) {
   L.push("  },", `  "dns": {`, `    "mode": ${s(j.dns?.mode)},`, `    "host": ${s(j.dns?.host)}`, "  },", `  "removed": [`);
   const rm = (j.removed || []).filter((p) => PKG_RE.test(p));
   rm.forEach((p, i) => L.push(`    "${p}"${i < rm.length - 1 ? "," : ""}`));
+  for (const key of ["frozen", "sleep"]) {
+    const x = (j[key] || []).filter((p) => PKG_RE.test(p));
+    L.push("  ],", `  "${key}": [`, ...x.map((p, i) => `    "${p}"${i < x.length - 1 ? "," : ""}`));
+  }
   L.push("  ],", `  "nosleep": [`);
   const ns = (j.nosleep || []).filter((x) => PKG_RE.test(x?.pkg || ""));
   ns.forEach((x, i) => L.push(`    {"pkg": "${x.pkg}", "mode": "${x.mode === "agg" ? "agg" : "opt"}"}${i < ns.length - 1 ? "," : ""}`));
@@ -1407,7 +1448,7 @@ async function putFile(path, text) {
 async function showSetupPreview(path) {
   const r = await eng(["setup-show", path]);
   if (r.code !== 0 || !r.stdout.includes("n_settings=")) return toast((r.stdout + r.stderr).replace(/^E\t/, "").trim() || "Not a setup file");
-  const kv = {}, set = [], ns = [], pf = [], rm = [];
+  const kv = {}, set = [], ns = [], pf = [], rm = [], fz = [], sl = [];
   let dns = {};
   for (const l of r.stdout.split("\n")) {
     const p = l.split("|");
@@ -1416,12 +1457,14 @@ async function showSetupPreview(path) {
     else if (p[0] === "N") ns.push([p[1], p[2]]);
     else if (p[0] === "P") pf.push(p[2] || p[1]);
     else if (p[0] === "X") rm.push(p[1]);
+    else if (p[0] === "F") fz.push(p[1]);
+    else if (p[0] === "Z") sl.push(p[1]);
     else { const k = l.indexOf("="); if (k > 0) kv[l.slice(0, k)] = l.slice(k + 1).trim(); }
   }
   const here = rm.filter((p) => S.apps.get(p)?.status === "active" && !S.apps.get(p).prot).length;
   const nsHere = ns.filter(([p]) => S.apps.has(p)).length;
   const dnsTxt = dns.mode === "hostname" && dns.host && dns.host !== "null" ? dns.host : "Automatic";
-  const val = (k, v) => (k === "mode" ? (v === "disable" ? "disable only" : "uninstall") : k === "rom" ? v : /^(ns_start|ns_end)$/.test(k) ? v.replace(/^(\d\d)(\d\d)$/, "$1:$2") : k === "ns_lowbat" ? v + "%" : k === "dpi_sw" ? v + " dp" : v === "1" ? "on" : v === "0" ? "off" : v);
+  const val = (k, v) => (k === "mode" ? (v === "disable" ? "disable only" : "uninstall") : k === "rom" ? v : /^(ns_start|ns_end)$/.test(k) ? v.replace(/^(\d\d)(\d\d)$/, "$1:$2") : k === "ns_lowbat" ? v + "%" : k === "dpi_sw" ? v + " dp" : k === "sl_delay" ? v + " min" : v === "1" ? "on" : v === "0" ? "off" : v);
   const sec = (id, title, sub, n) => `<label class="setup-sec"><input type="checkbox" data-sec="${id}" ${n ? "checked" : "disabled"} />
       <span><b>${title}</b><small>${sub}</small></span></label>`;
   const other = kv.device && kv.device !== kv.this_device;
@@ -1433,6 +1476,8 @@ async function showSetupPreview(path) {
     ${sec("dns", "Private DNS", esc(dnsTxt), Object.keys(dns).length)}
     ${sec("profiles", `Profiles (${pf.length})`, pf.map(esc).join(", ") || "none", pf.length)}
     ${sec("nosleep", `No Sleep apps (${ns.length})`, `${nsHere} on this phone`, ns.length)}
+    ${sl.length ? sec("sleep", `Sleep list (${sl.length})`, `${sl.filter((p) => S.apps.has(p)).length} on this phone`, sl.length) : ""}
+    ${fz.length ? sec("frozen", `Frozen apps (${fz.length})`, `${fz.filter((p) => S.apps.get(p)?.status === "active").length} still to freeze on this phone`, fz.length) : ""}
     ${sec("removed", `Removed apps (${rm.length})`, `${here} still to remove on this phone · method: ${S.info.mode === "disable" ? "disable only" : "uninstall → disable"}`, rm.length)}`;
   modal({
     title: "Import setup",
@@ -1657,9 +1702,9 @@ function wire() {
       if (!last) return toast("Nothing to undo");
       modal({ title: "Undo last removal?", body: `<p>Restores apps from “${esc(last.label)}”.</p>`, buttons: [{ label: "Cancel" }, { label: "Undo", cls: "primary", onClick: () => runJob("Undo", ["undo"]) }] });
     } else if (a === "restore-all") {
-      const mine = [...S.apps.values()].filter((x) => x.mine).map((x) => x.pkg);
+      const mine = [...S.apps.values()].filter((x) => x.mine || x.status === "frozen").map((x) => x.pkg);
       if (!mine.length) return toast("Nothing to restore");
-      modal({ title: "Restore everything?", body: `<p>All <b>${mine.length}</b> apps removed by OP Debloater will be reinstalled / enabled.</p>`, buttons: [{ label: "Cancel" }, { label: "Restore all", cls: "primary", onClick: () => runJob("Restore everything", ["restore", "--all", "--label", "Restore all"]) }] });
+      modal({ title: "Restore everything?", body: `<p>All <b>${mine.length}</b> removed or frozen apps will be reinstalled / enabled.</p>`, buttons: [{ label: "Cancel" }, { label: "Restore all", cls: "primary", onClick: () => runJob("Restore everything", ["restore", "--all", "--label", "Restore all"]) }] });
     }
   }));
 
@@ -1689,7 +1734,13 @@ function wire() {
 
   // selection bar
   $("#btnSelRemove").onclick = () => confirmRemove([...S.selected]);
-  $("#btnSelRestore").onclick = () => confirmRestore([...S.selected]);
+  $("#btnSelRestore").onclick = () => {
+    const off = [...S.selected].map((p) => S.apps.get(p)).filter((a) => a && isOff(a));
+    if (off.length && off.every((a) => a.status === "frozen")) unfreeze(off.map((a) => a.pkg)); else confirmRestore([...S.selected]);
+  };
+  $("#btnSelFreeze").onclick = () => confirmFreeze([...S.selected]);
+  $("#frzList").onclick = (e) => { const b = e.target.closest("[data-unfreeze]"); if (b) unfreeze([b.dataset.unfreeze]); };
+  $("#btnUnfreezeAll").onclick = () => unfreeze([...S.apps.values()].filter((a) => a.status === "frozen").map((a) => a.pkg));
   $("#btnSelMore").onclick = () => modal({
     title: `${S.selected.size} selected`,
     body: `<p class="muted">More actions for the current selection.</p>`,
@@ -1697,6 +1748,7 @@ function wire() {
       { label: "Clear selection", onClick: () => { S.selected.clear(); renderList(true); updateSelBar(); } },
       { label: "Export", onClick: async () => showExportResult(await eng(["export", "--label", "selection", ...S.selected])) },
       { label: "Keep awake (No Sleep)", onClick: () => nsAddDialog([...S.selected]) },
+      { label: "Stop when the screen is off (Sleep list)", onClick: () => nsAddDialog([...S.selected], true) },
       { label: "Save as profile", cls: "primary", onClick: () => saveProfileDialog([...S.selected]) },
     ],
   });
@@ -1966,13 +2018,14 @@ const hhmm = (v) => { v = String(v || "").padStart(4, "0"); return `${v.slice(0,
 const mins = (v) => { v = String(v || "0").padStart(4, "0"); return Number(v.slice(0, 2)) * 60 + Number(v.slice(2, 4)); };
 
 function applyNs(lines) {
-  const st = {}, apps = [];
+  const st = {}, apps = [], sleep = [];
   for (const l of lines) {
     const f = l.split("|");
     if (f[0] === "S") { const i = f[1].indexOf("="); st[f[1].slice(0, i)] = f[1].slice(i + 1); }
     else if (f[0] === "N") apps.push({ pkg: f[1], mode: f[2], applied: f[3] === "1", running: f[4] === "1", frozen: f[5] === "1", revived: Number(f[6]) || 0, how: f[7] || "", needsOpen: f[8] === "1" });
+    else if (f[0] === "Z") sleep.push({ pkg: f[1], running: f[2] === "1", last: Number(f[3]) || 0 });
   }
-  S.ns = { st, apps, set: new Set(apps.map((a) => a.pkg)) };
+  S.ns = { st, apps, sleep, set: new Set(apps.map((a) => a.pkg)) };
 }
 
 async function nsRefresh() {
@@ -2017,6 +2070,10 @@ function renderNoSleep() {
   $("[data-ns=ns_charge]").checked = st.charge !== "0";
   $("#nsLowbat").value = ["0", "10", "15", "20", "25", "30"].includes(st.lowbat) ? st.lowbat : "15";
   $("#nsLaunch").value = ["0", "1", "2"].includes(st.launch) ? st.launch : "1";
+
+  $("#slDelay").value = ["1", "5", "15", "30", "60"].includes(st.sl_delay) ? st.sl_delay : "5";
+  $("#slList").innerHTML = S.ns.sleep.map((x) => `<div class="reqrow"><span><b>${esc(nsLabel(x.pkg))}</b><small>${x.running ? "running now" : "not running"}${x.last ? ` · last stopped ${fmtAt(x.last)}` : ""}</small></span>
+    <button class="btn sm" data-sl-del="${esc(x.pkg)}">Remove</button></div>`).join("") || `<div class="ns-empty">No apps yet. Good choices are shopping, social and game apps that you only need when you open them.</div>`;
 
   const box = $("#nsList");
   if (!S.ns.apps.length) {
@@ -2107,10 +2164,11 @@ function confirmAggressive(pkgs, then) {
   });
 }
 
-function nsAddDialog(preselect = []) {
-  const chosen = new Set(preselect.filter((p) => S.apps.has(p) && !S.ns.set.has(p)));
-  const all = [...S.apps.values()].filter((a) => a.status === "active" && !S.ns.set.has(a.pkg));
-  const sugg = NS_SUGGEST.filter((p) => all.some((a) => a.pkg === p));
+function nsAddDialog(preselect = [], sl = false) {   // sl = pick apps for the Sleep list
+  const taken = (p) => S.ns.set.has(p) || (sl && (S.ns.sleep.some((x) => x.pkg === p) || S.apps.get(p)?.prot));
+  const chosen = new Set(preselect.filter((p) => S.apps.get(p)?.status === "active" && !taken(p)));
+  const all = [...S.apps.values()].filter((a) => a.status === "active" && !taken(a.pkg));
+  const sugg = sl ? [] : NS_SUGGEST.filter((p) => all.some((a) => a.pkg === p));
   let showSys = false, q = "";
   const body = document.createElement("div");
   body.innerHTML = `<div class="pick-tools">
@@ -2119,15 +2177,25 @@ function nsAddDialog(preselect = []) {
       <label class="toggle"><input type="checkbox" id="pkSys"/><span></span>Show system apps</label>
     </div>
     <div class="pick-list" id="pkList"></div>
-    <div class="mode-pick">
+    <div class="mode-pick"${sl ? " hidden" : ""}>
       <label><input type="radio" name="pkMode" value="opt" checked/><span><b>Optimised</b><small>Awake ${hhmm(S.ns.st.start || "0700")}–${hhmm(S.ns.st.end || "2200")}, sleeps at bedtime</small></span></label>
       <label><input type="radio" name="pkMode" value="agg"/><span><b>Aggressive</b><small>Awake 24/7, more battery</small></span></label>
     </div>`;
   const m = modal({
-    title: "Keep apps awake", body,
+    title: sl ? "Add to the Sleep list" : "Keep apps awake", body,
     buttons: [{ label: "Cancel" }, { label: "Add", cls: "primary", id: "pkAdd", keepOpen: true, onClick: async () => {
       const pkgs = [...chosen];
       if (!pkgs.length) return toast("Pick at least one app");
+      if (sl) {
+        m.close();
+        const r = await eng(["sleeplist", "add", ...pkgs]);
+        const rows = r.stdout.split("\n").filter((l) => l.startsWith("R\t")).map((l) => l.split("\t")), bad = rows.filter((x) => x[2] !== "ok");
+        await nsRefresh();
+        if (S.view === "apps") renderList(true);
+        if (bad.length) modal({ title: "Not added", body: `<ul>${bad.map((x) => `<li>${esc(nsLabel(x[1]))}: ${esc(x[3])}</li>`).join("")}</ul>` });
+        else toast(`${rows.length} app(s) added`);
+        return;
+      }
       const mode = $("input[name=pkMode]:checked").value;
       const go2 = async () => {
         m.close();
@@ -2161,6 +2229,9 @@ function nsAddDialog(preselect = []) {
 
 function wireNoSleep() {
   $("#btnNsAdd").onclick = () => nsAddDialog();
+  $("#btnSlAdd").onclick = () => nsAddDialog([], true);
+  $("#slDelay").onchange = async (e) => { const r = await eng(["sleeplist", "delay", e.target.value]); toast(r.stdout.includes("OK") ? "Saved" : "Could not save"); nsRefresh(); };
+  $("#slList").onclick = async (e) => { const b = e.target.closest("[data-sl-del]"); if (!b) return; b.disabled = true; await eng(["sleeplist", "remove", b.dataset.slDel]); nsRefresh(); };
   $("#nsOn").onchange = async (e) => {
     const on = e.target.checked;
     if (!(await nsSet("ns_on", on ? 1 : 0))) e.target.checked = !on;

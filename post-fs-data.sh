@@ -17,7 +17,7 @@ rmdir "$BASE/run/conf.lock" 2>/dev/null
 # Boot-loop guard: counts unfinished boots whenever something that changes the boot is on
 conf_on() { grep -qE "^($1)=1" "$BASE/config" 2>/dev/null; }
 if ! grep -q '^bootguard=0' "$BASE/config" 2>/dev/null; then
-  if [ -s "$BASE/state.tsv" ] || conf_on 'gms_unlock|ai_power|dpi_keep'; then
+  if [ -s "$BASE/state.tsv" ] || [ -s "$BASE/frozen.tsv" ] || conf_on 'gms_unlock|ai_power|dpi_keep'; then
     n="$(cat "$BASE/bootcount" 2>/dev/null)"
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
     n=$((n + 1))

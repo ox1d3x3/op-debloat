@@ -1,10 +1,10 @@
-## v2.1.0 - Why was it closed, night report
+## v2.2.0 - Freeze apps and Sleep list
 
 ### New
-- **Why was it closed?** (No Sleep) Android notes a reason each time it closes an app. The No Sleep tab now shows it for each of your apps: swiped away or Clear all, low memory, background cleanup, crash and more, with a tip for the most common one. The No Sleep log and the saved report contain it too. Needs Android 11 or newer.
-- **Night report** (Battery) After each night without the charger: battery used, drain per hour, deep sleep, and the apps that used the most, compared with your usual nights.
+- **Freeze apps.** Select apps on the Apps tab and tap Freeze: they can't run and leave the launcher, but nothing is uninstalled and their data stays. Frozen apps are listed on the Home tab with one-tap Unfreeze. They are counted separately from removed apps, and the boot-loop guard, Restore everything and removing the module turn them on again.
+- **Sleep list** (No Sleep tab). The opposite of No Sleep, to save battery: chosen apps are stopped once the screen has been off for 1 to 60 minutes, and stay closed until you open them. Music, navigation, calls and downloads in progress are not interrupted. Protected apps, clocks and active accessibility services can't be added.
+- Both are part of the setup export and import, the health check and the terminal commands.
 
-### Changed
-- **Preserve DPI works all day.** Until now the size was only checked around a reboot. The watcher now also checks it about every 2 minutes while the screen is on and sets it again if the system went back to its default. A size you pick yourself in Developer options is left alone.
-- **No Sleep status recovers sooner.** The module page kept showing that an app was down for up to 5 minutes after it was running again. It now updates at the watcher's next check.
-- When the phone uses more than the charger gives, the log says "plugged in but drained" instead of listing it as a charge.
+### Fixed
+- The battery log no longer shows a gain in mAh next to "plugged in but drained".
+- Home shows the System Watcher as running when it only works for Preserve DPI or the Sleep list.

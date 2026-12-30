@@ -51,6 +51,8 @@ On beta phones apps are **disabled** instead of uninstalled by default, and apps
 - **Battery tab.** Fuel-gauge health (state of health, cycles, real capacity, age, genuine check), live current/power/temperature, a daily wear trend with an 80% forecast, battery life measured from your own use (screen-on and screen-off drain), a logged charge history with measured capacity, a charging-habits score, and battery use per app.
 - **Night report.** After each night without the charger: battery used, drain per hour, deep sleep and the apps that used the most, compared with your usual nights.
 - **No Sleep.** Keeps the apps you choose running in the background, so messages and alerts arrive on time (details below).
+- **Freeze apps.** Turn an app off without removing it: it can't run and leaves the launcher, its data stays, and one tap brings it back.
+- **Sleep list.** The opposite of No Sleep: chosen apps are stopped once the screen has been off for a while and stay closed until you open them. Music, navigation, calls and downloads in progress are not interrupted.
 - **Catalog updates.** The app lists can be updated from GitHub in the WebUI (checked once a day), without a module update.
 - **Keep accessibility services on.** The watcher turns chosen accessibility services back on when the system switches them off.
 - **Export / Import.**
@@ -143,6 +145,8 @@ debloater apply glo:ai          pick the catalog explicitly (cn:<id> / glo:<id> 
 debloater config set rom glo    catalog: auto | cn | glo
 debloater remove pkg1 pkg2      remove packages (or -f file.json / --profile id)
 debloater restore --all         restore everything OP Debloater removed
+debloater freeze com.app        turn an app off, data stays (also: unfreeze com.app, unfreeze --frozen)
+debloater sleeplist add com.app stop an app when the screen is off (also: remove, delay MIN)
 debloater undo                  undo the last removal
 debloater reapply               re-remove apps that came back after an OTA
 debloater export                export removed list
@@ -150,7 +154,7 @@ debloater dns adguard           Private DNS preset (or off / <host>)
 debloater dexopt                optimise (recompile) all apps, like the overnight job; needs charging
 debloater gms on                remove the CN GMS restriction flags (China ColorOS; reboot to apply)
 debloater setup-export          export the full setup (settings, DNS, removed, No Sleep, profiles)
-debloater setup-import FILE     import a setup (--only settings,dns,profiles,nosleep,removed)
+debloater setup-import FILE     import a setup (--only settings,dns,profiles,nosleep,sleep,removed,frozen)
 debloater battery report        battery health, history and live readings (also: now, apps, clear)
 debloater trial 3 pkg1 pkg2     try before removing: disable now, uninstall after 3 days
 debloater defaults on           Google Phone and Messages as default apps
