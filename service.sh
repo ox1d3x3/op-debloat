@@ -65,7 +65,7 @@ sleep 30
 echo 0 > "$BASE/bootcount"
 
 # --- No Sleep watcher ---
-if [ -s "$BASE/nosleep.tsv" ] || [ -s "$BASE/a11y.keep" ] || grep -q '^dpi_keep=1' "$BASE/config" 2>/dev/null; then
+if [ -s "$BASE/nosleep.tsv" ] || [ -s "$BASE/a11y.keep" ] || [ -s "$BASE/sleep.tsv" ] || grep -q '^dpi_keep=1' "$BASE/config" 2>/dev/null; then
   # exemptions survive a reboot; the first tick re-checks every app against the schedule
   sh "$MODDIR/bin/nosleep" start >/dev/null 2>&1
 fi

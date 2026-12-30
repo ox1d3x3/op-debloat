@@ -11,7 +11,7 @@ done
 [ -f "$BASE/bin/nosleep" ] && [ -s "$BASE/nosleep.applied" ] && NS=1 || NS=0
 [ -s "$BASE/netfix.orig" ] || [ -s "$BASE/ai.orig" ] || [ -s "$BASE/defaults.orig" ] || [ -s "$BASE/display.orig" ] && NET=1 || NET=0
 
-if [ "$NS" = 0 ] && [ "$NET" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || [ ! -s "$BASE/state.tsv" ] || [ ! -f "$BASE/bin/debloater" ]; }; then
+if [ "$NS" = 0 ] && [ "$NET" = 0 ] && { grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null || { [ ! -s "$BASE/state.tsv" ] && [ ! -s "$BASE/frozen.tsv" ]; } || [ ! -f "$BASE/bin/debloater" ]; }; then
   rm -rf "$BASE"
   exit 0
 fi
@@ -65,7 +65,7 @@ fi
     done <"$BASE/defaults.orig"
   fi
   [ "$NS" = 1 ] && sh "$BASE/bin/nosleep" release-all "module removed" >> "$L" 2>&1
-  if ! grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null && [ -s "$BASE/state.tsv" ]; then
+  if ! grep -q '^restore_on_uninstall=0' "$BASE/config" 2>/dev/null && { [ -s "$BASE/state.tsv" ] || [ -s "$BASE/frozen.tsv" ]; }; then
     sh "$BASE/bin/debloater" restore --all --label "Module uninstall" >> "$L" 2>&1
   fi
   rm -rf "$BASE"

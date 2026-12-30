@@ -6,13 +6,13 @@
   <meta name="color-scheme" content="dark light" />
   <title>OP Debloater</title>
   <link rel="icon" href="logo.svg" />
-  <link rel="stylesheet" href="style.css?v=2100" />
+  <link rel="stylesheet" href="style.css?v=2200" />
 </head>
 <body>
   <div class="app" id="app">
 
     <header class="topbar">
-      <img class="logo" src="logo.svg?v=2100" alt="" />
+      <img class="logo" src="logo.svg?v=2200" alt="" />
       <div class="brand">
         <div class="brand-name">OP Debloater</div>
         <div class="brand-sub" id="subline">For all Android</div>
@@ -60,6 +60,15 @@
           <div class="btnrow"><button class="btn" id="btnOtaDone">Dismiss</button></div>
         </div>
 
+        <div class="card" id="frzCard" hidden>
+          <div class="card-head">
+            <div class="card-title">Frozen apps</div>
+            <button class="btn sm" id="btnUnfreezeAll">Unfreeze all</button>
+          </div>
+          <p class="muted">These apps can't run and are hidden from the launcher. Their data is kept.</p>
+          <div id="frzList" class="reqlist"></div>
+        </div>
+
         <div class="card" id="trialCard" hidden>
           <div class="card-title">On trial</div>
           <p class="muted">These apps are disabled for now. When the trial ends they're uninstalled; restore any that you missed.</p>
@@ -79,7 +88,7 @@
               <b>Undo last removal</b><span id="undoHint">Restore the most recent batch</span>
             </button>
             <button class="qa-btn danger" data-action="restore-all">
-              <b>Restore everything</b><span>Bring back all apps OP Debloater removed</span>
+              <b>Restore everything</b><span>Bring back all removed and frozen apps</span>
             </button>
           </div>
         </div>
@@ -115,6 +124,7 @@
               <option value="any">Any state</option>
               <option value="active">Active</option>
               <option value="bloat">Bloat (active)</option>
+              <option value="frozen">Frozen</option>
               <option value="disabled">Disabled</option>
               <option value="removed">Uninstalled</option>
               <option value="mine">Removed by me</option>
@@ -201,6 +211,19 @@
           <p class="muted">Android notes a reason every time it closes an app. No Sleep starts the app again; this shows what closed it.</p>
           <div id="nsWhy"></div>
           <div class="btnrow"><button class="btn" id="btnWhy">Show close reasons</button></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Sleep list</div>
+            <button class="btn sm primary" id="btnSlAdd">Add apps</button>
+          </div>
+          <p class="muted">The opposite of No Sleep, to save battery: these apps are stopped after the screen has been off for a while, and stay closed until you open them. Until then they can't send notifications, so don't add messengers.</p>
+          <div class="setting"><span><b>Stop them after</b><small>Music, navigation, calls and downloads in progress are never interrupted</small></span>
+            <select id="slDelay" class="sel sm">
+              <option value="1">1 min</option><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option>
+            </select></div>
+          <div id="slList" class="reqlist"></div>
         </div>
 
         <div class="card">
@@ -466,6 +489,7 @@
       <span id="selCount">0 selected</span>
       <div class="selbar-a">
         <button class="btn sm ghost" id="btnSelMore" aria-label="More">⋯</button>
+        <button class="btn sm" id="btnSelFreeze">Freeze</button>
         <button class="btn sm" id="btnSelRestore">Restore</button>
         <button class="btn sm danger" id="btnSelRemove">Remove</button>
       </div>
@@ -494,6 +518,6 @@
     <div class="boot" id="boot"><div class="spinner"></div><div id="bootMsg">Loading…</div></div>
   </div>
 
-  <script type="module" src="app.js?v=2100"></script>
+  <script type="module" src="app.js?v=2200"></script>
 </body>
 </html>

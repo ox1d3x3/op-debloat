@@ -30,6 +30,7 @@ FZ="${OPD_FREEZER:-/dev/freezer}"
 PROCFS="${OPD_PROC:-/proc}"
 A11Y="$BASE/a11y.keep"          # accessibility services to keep on (one component per line)
 PSY="${OPD_PSY:-/sys/class/power_supply/battery}"
+SLL="$BASE/sleep.tsv"           # apps to stop when the screen is off (pkg  added)
 TAB="$(printf '\t')"
 UIDN=0
 
@@ -111,7 +112,7 @@ now_set() { NOW="${EPOCHREALTIME%%[.,]*}"; [ -n "$NOW" ] || NOW="$(date +%s)"; }
 # ------------------------------------------------------------------ environment
 # all settings in one pass over the config file (no extra processes per watcher loop)
 conf_load() {
-  NS_ON=1 NS_START=0700 NS_END=2200 NS_CHARGE=1 NS_LOWBAT=15 NS_LAUNCH=1 DPI_KEEP=0
+  NS_ON=1 NS_START=0700 NS_END=2200 NS_CHARGE=1 NS_LOWBAT=15 NS_LAUNCH=1 DPI_KEEP=0 SL_DELAY=5
   [ -f "$CONF" ] || return 0
   while IFS='=' read -r k v; do
     [ -n "$v" ] || continue
@@ -121,6 +122,7 @@ conf_load() {
       ns_end)    NS_END="$v" ;;     # bedtime start
       ns_charge) NS_CHARGE="$v" ;;  # keep optimised apps awake at night while charging
       ns_lowbat) NS_LOWBAT="$v" ;;  # pause optimised apps below this % (0 = never)
+      sl_delay)  SL_DELAY="$v" ;;   # Sleep list: minutes with the screen off
       dpi_keep)  DPI_KEEP="$v" ;;   # Preserve DPI: checked by the watcher too
       ns_launch) NS_LAUNCH="$v" ;;  # open apps with no silent start: 0 never, 1 screen off, 2 any time
     esac
@@ -491,7 +493,7 @@ tick() {
 # ColorOS turns accessibility services off when it kills their app. The watcher puts the
 # chosen ones back into enabled_accessibility_services (each check, one settings read).
 ns_active() { [ -s "$NSL" ] && [ "$NS_ON" = 1 ]; }
-need_daemon() { ns_active || [ -s "$A11Y" ] || [ "$DPI_KEEP" = 1 ]; }
+need_daemon() { ns_active || [ -s "$A11Y" ] || [ "$DPI_KEEP" = 1 ] || [ -s "$SLL" ]; }
 a11y_norm() {  # pkg/.Cls -> pkg/pkg.Cls
   case "$1" in */.*) echo "${1%%/*}/${1%%/*}${1#*/}" ;; *) echo "$1" ;; esac
 }
@@ -622,6 +624,34 @@ dpi_check() {
   sh "${SELF%/*}/debloater" display guard </dev/null >/dev/null 2>&1
   dpi_seen="$(wm density </dev/null 2>/dev/null | cat)"
 }
+# Sleep list: once the screen has been off for SL_DELAY minutes, each listed app is stopped,
+# once per screen-off. Apps that are busy for the user (music, navigation, a call, a download:
+# anything with a foreground service) are left alone and looked at again later.
+sl_busy() { dumpsys activity services "$1" </dev/null 2>/dev/null | cat | grep -q 'isForeground=true'; }
+sleep_check() {
+  sl_wait=0
+  [ -s "$SLL" ] || return 0
+  if screen_on; then sl_off=""; sl_done=" "; return 0; fi
+  [ -n "$sl_off" ] || { sl_off=$NOW; sl_done=" "; }
+  [ $((NOW - sl_off)) -ge $((SL_DELAY * ${OPD_MIN:-60})) ] || { sl_wait=1; return 0; }
+  _left=""
+  while IFS="$TAB" read -r p _; do
+    [ -n "$p" ] || continue
+    case "$sl_done" in *" $p "*) ;; *) _left="$_left $p" ;; esac
+  done <"$SLL"
+  [ -n "$_left" ] || return 0
+  ps_snapshot
+  for p in $_left; do
+    [ -n "$(tsv_get "$NSL" "$p")" ] && continue
+    if [ -n "$(pids_of "$p")" ]; then
+      sl_busy "$p" && { sl_wait=1; continue; }
+      c activity force-stop --user "$UIDN" "$p" >/dev/null
+      echo "$NOW" >"$NSD/$p.z"
+      log "stopped $p (sleep list, screen off)"
+    fi
+    sl_done="$sl_done$p "
+  done
+}
 nap() { echo 1 >"$RUN/ns.wait"; sleep "$1"; echo 0 >"$RUN/ns.wait"; }
 wait_unlock() {
   is_unlocked && { rm -f "$RUN/ns.locked"; return 0; }
@@ -669,6 +699,7 @@ daemon() {
     fi
     a11y_check
     dpi_check
+    sleep_check
     log_rotate
     # Interval: 30 s with Aggressive apps, 60 s otherwise. When nothing needs to be awake
     # (bedtime, low battery) the watcher only checks every 5 minutes for the phase to change.
@@ -676,7 +707,7 @@ daemon() {
     elif grep -q "${TAB}agg$TAB" "$NSL"; then iv=30
     else iv=60; fi
     [ -s "$A11Y" ] && [ "$iv" -gt 60 ] && iv=60   # accessibility services: back within a minute
-    [ "$DPI_KEEP" = 1 ] && [ "$iv" -gt 120 ] && iv=120
+    { [ "$DPI_KEEP" = 1 ] || [ -s "$SLL" ]; } && [ "$iv" -gt 120 ] && iv=120
     iv="${OPD_INTERVAL:-$iv}"
     [ "$iv" = "$(cat "$RUN/ns.iv" 2>/dev/null)" ] || { echo "$iv" >"$RUN/ns.iv"; log "daemon  checking every ${iv}s ($PHASE)"; }
     # refresh the module status line about every 5 minutes (it only writes when it changed)
@@ -693,6 +724,7 @@ daemon() {
       last_desc=$now
       sh "${SELF%/*}/debloater" desc >/dev/null 2>&1 &
     fi
+    [ "$sl_wait" = 1 ] && [ "$iv" -gt 30 ] && iv=30   # an app is about to be stopped
     nap "$iv"
   done
 }
@@ -729,6 +761,7 @@ cmd_add() {  # mode pkg...
     valid_pkg "$p" || { echo "R	$p	fail	invalid name"; continue; }
     uid="$(pkg_uid "$p")"
     [ -z "$uid" ] && { echo "R	$p	fail	not installed"; continue; }
+    [ -n "$(tsv_get "$SLL" "$p")" ] && { tsv_del "$SLL" "$p"; log "sleep list: $p moved to No Sleep"; }
     record_orig "$p"
     old="$(tsv_get "$NSL" "$p" | cut -f4)"
     tsv_del "$NSL" "$p"
@@ -796,6 +829,7 @@ cmd_webdump() {
   echo "S|charge=$NS_CHARGE"
   echo "S|lowbat=$NS_LOWBAT"
   echo "S|launch=$NS_LAUNCH"
+  echo "S|sl_delay=$SL_DELAY"
   echo "S|battery=$BAT"
   echo "S|charging=$CHG"
   echo "S|phase=$PHASE"
@@ -820,6 +854,12 @@ cmd_webdump() {
     nl=0; [ -f "$NSD/$p.nl" ] && nl=1
     printf 'N|%s|%s|%s|%s|%s|%s|%s|%s\n' "$p" "$mode" "$ap" "$run" "$fr" "$rv" "$how" "$nl"
   done <"$NSL"
+  [ -f "$SLL" ] && while IFS="$TAB" read -r p _; do
+    [ -n "$p" ] || continue
+    run=0; [ -n "$(pids_of "$p")" ] && run=1
+    printf 'Z|%s|%s|%s\n' "$p" "$run" "$(cat "$NSD/$p.z" 2>/dev/null)"
+  done <"$SLL"
+  return 0
 }
 
 usage() {
